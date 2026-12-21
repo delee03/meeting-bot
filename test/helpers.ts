@@ -13,8 +13,22 @@ export function makeDraft(over: Partial<Draft> = {}): Draft {
       uncertain: [],
     },
     actions: [
-      { key: "A1", title: "Update API docs", ownerHint: "Hoa Le", ownerId: null, due: "2026-12-24", dueHint: null },
-      { key: "A2", title: "Notify support", ownerHint: null, ownerId: null, due: null, dueHint: null },
+      {
+        key: "A1",
+        title: "Update API docs",
+        ownerHint: "Hoa Le",
+        ownerId: null,
+        due: "2026-12-24",
+        dueHint: null,
+      },
+      {
+        key: "A2",
+        title: "Notify support",
+        ownerHint: null,
+        ownerId: null,
+        due: null,
+        dueHint: null,
+      },
     ],
     people: [
       { key: "P1", name: "Minh Tran", source: "host", userId: null },

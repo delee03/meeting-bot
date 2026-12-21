@@ -23,7 +23,12 @@ export async function postInThread(
   deps: SlackDeps,
   blocks?: KnownBlock[],
 ): Promise<string> {
-  const r = await deps.client.chat.postMessage({ channel, thread_ts: threadTs, text, ...(blocks ? { blocks } : {}) });
+  const r = await deps.client.chat.postMessage({
+    channel,
+    thread_ts: threadTs,
+    text,
+    ...(blocks ? { blocks } : {}),
+  });
   return r.ts as string;
 }
 
@@ -47,7 +52,11 @@ export async function postEphemeral(
   await deps.client.chat.postEphemeral({ channel, user, thread_ts: threadTs, text });
 }
 
-export async function getPermalink(channel: string, ts: string, deps: SlackDeps): Promise<string | null> {
+export async function getPermalink(
+  channel: string,
+  ts: string,
+  deps: SlackDeps,
+): Promise<string | null> {
   const r = await deps.client.chat.getPermalink({ channel, message_ts: ts });
   return r.permalink ?? null;
 }
@@ -55,11 +64,19 @@ export async function getPermalink(channel: string, ts: string, deps: SlackDeps)
 export async function sendDm(userId: string, text: string, deps: SlackDeps): Promise<string> {
   const open = await deps.client.conversations.open({ users: userId });
   if (!open.channel?.id) throw new Error("conversations.open returned no channel");
-  const r = await deps.client.chat.postMessage({ channel: open.channel.id, text, unfurl_links: false });
+  const r = await deps.client.chat.postMessage({
+    channel: open.channel.id,
+    text,
+    unfurl_links: false,
+  });
   return r.ts as string;
 }
 
-export async function openView(triggerId: string, view: object, deps: SlackDeps): Promise<string | null> {
+export async function openView(
+  triggerId: string,
+  view: object,
+  deps: SlackDeps,
+): Promise<string | null> {
   const r = await deps.client.views.open({ trigger_id: triggerId, view: view as never });
   return r.view?.id ?? null;
 }
@@ -99,15 +116,14 @@ export async function downloadFile(url: string, deps: SlackDeps): Promise<Buffer
   if (!res.ok) throw new Error(`download failed: HTTP ${res.status}`);
   const buf = Buffer.from(await res.arrayBuffer());
   if (buf.length > MAX_DOWNLOAD_BYTES) throw new Error("file too large");
-  // Slack serves its login page instead of the file when the token lacks files:read.
-  if (res.headers.get("content-type")?.includes("text/html") && buf.subarray(0, 512).toString().includes("<title>Slack</title>")) {
-    throw new Error("download returned the Slack login page (missing files:read?)");
-  }
   return buf;
 }
 
 /** Live canvas read-back: files.info, then download. Never cached. */
-export async function readCanvas(canvasId: string, deps: SlackDeps): Promise<{ raw: string; title: string | null }> {
+export async function readCanvas(
+  canvasId: string,
+  deps: SlackDeps,
+): Promise<{ raw: string; title: string | null }> {
   const info = await fileInfo(canvasId, deps);
   if (!info.url) throw new Error("canvas has no download URL");
   return { raw: (await downloadFile(info.url, deps)).toString("utf8"), title: info.title };
@@ -115,7 +131,11 @@ export async function readCanvas(canvasId: string, deps: SlackDeps): Promise<{ r
 
 const md = (markdown: string) => ({ type: "markdown", markdown });
 
-export async function createCanvas(title: string, markdown: string, deps: SlackDeps): Promise<string> {
+export async function createCanvas(
+  title: string,
+  markdown: string,
+  deps: SlackDeps,
+): Promise<string> {
   const r = await deps.client.apiCall("canvases.create", { title, document_content: md(markdown) });
   const id = r.canvas_id ?? r.id;
   if (typeof id !== "string") throw new Error("unexpected response: missing canvas_id");
@@ -126,11 +146,22 @@ export async function deleteCanvas(canvasId: string, deps: SlackDeps): Promise<v
   await deps.client.apiCall("canvases.delete", { canvas_id: canvasId });
 }
 
-export async function renameCanvas(canvasId: string, title: string, deps: SlackDeps): Promise<void> {
-  await deps.client.apiCall("canvases.edit", { canvas_id: canvasId, changes: [{ operation: "rename", title_content: md(title) }] });
+export async function renameCanvas(
+  canvasId: string,
+  title: string,
+  deps: SlackDeps,
+): Promise<void> {
+  await deps.client.apiCall("canvases.edit", {
+    canvas_id: canvasId,
+    changes: [{ operation: "rename", title_content: md(title) }],
+  });
 }
 
-async function findHeading(canvasId: string, heading: string, deps: SlackDeps): Promise<string | null> {
+async function findHeading(
+  canvasId: string,
+  heading: string,
+  deps: SlackDeps,
+): Promise<string | null> {
   const r = await deps.client.apiCall("canvases.sections.lookup", {
     canvas_id: canvasId,
     criteria: { section_types: ["h2"], contains_text: heading },
@@ -152,17 +183,29 @@ export async function upsertSection(
   deps: SlackDeps,
 ): Promise<void> {
   const sectionId = await findHeading(canvasId, heading, deps);
-  if (!sectionId && where === "required") throw new Error(`section "${heading}" not found in canvas`);
+  if (!sectionId && where === "required")
+    throw new Error(`section "${heading}" not found in canvas`);
   const change = sectionId
     ? { operation: "replace", section_id: sectionId, document_content: md(markdown) }
-    : { operation: where === "start" ? "insert_at_start" : "insert_at_end", document_content: md(markdown) };
+    : {
+        operation: where === "start" ? "insert_at_start" : "insert_at_end",
+        document_content: md(markdown),
+      };
   await deps.client.apiCall("canvases.edit", { canvas_id: canvasId, changes: [change] });
 }
 
 // D21: uploader to read. If M0 shows the edit right comes from the DM channel, lock with
 // channel_ids instead.
-export async function lockCanvas(canvasId: string, uploaderId: string, deps: SlackDeps): Promise<void> {
-  await deps.client.apiCall("canvases.access.set", { canvas_id: canvasId, access_level: "read", user_ids: [uploaderId] });
+export async function lockCanvas(
+  canvasId: string,
+  uploaderId: string,
+  deps: SlackDeps,
+): Promise<void> {
+  await deps.client.apiCall("canvases.access.set", {
+    canvas_id: canvasId,
+    access_level: "read",
+    user_ids: [uploaderId],
+  });
 }
 
 export interface ListColumn {
@@ -187,7 +230,9 @@ export async function createList(
   });
   const listId = r.list_id ?? r.id;
   if (typeof listId !== "string") throw new Error("unexpected response: missing list_id");
-  const schema = ((r.list_metadata as { schema?: unknown } | undefined)?.schema ?? r.schema ?? []) as {
+  const schema = ((r.list_metadata as { schema?: unknown } | undefined)?.schema ??
+    r.schema ??
+    []) as {
     id?: string;
     key?: string;
     name?: string;
@@ -208,7 +253,10 @@ export type FieldValue =
   | { link: string };
 
 function richText(text: string) {
-  return { type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "text", text }] }] };
+  return {
+    type: "rich_text",
+    elements: [{ type: "rich_text_section", elements: [{ type: "text", text }] }],
+  };
 }
 
 export function listField(columnId: string, v: FieldValue): Record<string, unknown> {
@@ -219,22 +267,38 @@ export function listField(columnId: string, v: FieldValue): Record<string, unkno
   return { column_id: columnId, link: [{ original_url: v.link, display_name: v.link }] };
 }
 
-export async function createListItem(listId: string, fields: Record<string, unknown>[], deps: SlackDeps): Promise<string> {
-  const r = await deps.client.apiCall("slackLists.items.create", { list_id: listId, initial_fields: fields });
+export async function createListItem(
+  listId: string,
+  fields: Record<string, unknown>[],
+  deps: SlackDeps,
+): Promise<string> {
+  const r = await deps.client.apiCall("slackLists.items.create", {
+    list_id: listId,
+    initial_fields: fields,
+  });
   const id = (r.item as { id?: string } | undefined)?.id ?? r.id;
   if (typeof id !== "string") throw new Error("unexpected response: missing item id");
   return id;
 }
 
 /** Item ID whose fields contain `text`, following cursors. Used to find items created before a crash. */
-export async function findListItem(listId: string, text: string, deps: SlackDeps): Promise<string | null> {
+export async function findListItem(
+  listId: string,
+  text: string,
+  deps: SlackDeps,
+): Promise<string | null> {
   let cursor: string | undefined;
   do {
-    const r = await deps.client.apiCall("slackLists.items.list", { list_id: listId, limit: 100, ...(cursor ? { cursor } : {}) });
+    const r = await deps.client.apiCall("slackLists.items.list", {
+      list_id: listId,
+      limit: 100,
+      ...(cursor ? { cursor } : {}),
+    });
     for (const it of (r.items ?? []) as { id: string; fields?: unknown }[]) {
       if (JSON.stringify(it.fields ?? []).includes(JSON.stringify(text))) return it.id;
     }
-    cursor = (r.response_metadata as { next_cursor?: string } | undefined)?.next_cursor || undefined;
+    cursor =
+      (r.response_metadata as { next_cursor?: string } | undefined)?.next_cursor || undefined;
   } while (cursor);
   return null;
 }

@@ -26,20 +26,30 @@ const RawOpSchema = z.object({
   userId: z
     .string()
     .nullable()
-    .describe("Slack user ID (U…) for person.map, recipient.add/remove. Only IDs from allowedUserIds."),
+    .describe(
+      "Slack user ID (U…) for person.map, recipient.add/remove. Only IDs from allowedUserIds.",
+    ),
   title: z.string().nullable().describe("Action title for action.add / action.update."),
   ownerId: z.string().nullable().describe("Owner Slack user ID for action.add / action.update."),
   due: z.string().nullable().describe("ISO YYYY-MM-DD due date for action.add / action.update."),
-  field: z.enum(["title", "date", "hostName", "attendees"]).nullable().describe("Field for meta.set."),
+  field: z
+    .enum(["title", "date", "hostName", "attendees"])
+    .nullable()
+    .describe("Field for meta.set."),
   value: z.string().nullable().describe("Value for meta.set. Attendees as a comma-separated list."),
-  section: z.enum(["summary", "decisions", "openIssues"]).nullable().describe("Section for section.replace."),
+  section: z
+    .enum(["summary", "decisions", "openIssues"])
+    .nullable()
+    .describe("Section for section.replace."),
   markdown: z.string().nullable().describe("New section body (no heading) for section.replace."),
 });
 
 const EditPlanSchema = z.object({
   ops: z.array(RawOpSchema),
   summary: z.string().describe("One short sentence describing the change, in the draft language."),
-  notApplied: z.array(z.string()).describe("Parts of the instruction you could not express as ops, and why."),
+  notApplied: z
+    .array(z.string())
+    .describe("Parts of the instruction you could not express as ops, and why."),
 });
 
 export type RawOp = z.infer<typeof RawOpSchema>;
@@ -66,7 +76,13 @@ function editUserPrompt(args: {
 }): string {
   const card = {
     meta: args.draft.meta,
-    actions: args.draft.actions.map(({ key, title, ownerId, ownerHint, due }) => ({ key, title, ownerId, ownerHint, due })),
+    actions: args.draft.actions.map(({ key, title, ownerId, ownerHint, due }) => ({
+      key,
+      title,
+      ownerId,
+      ownerHint,
+      due,
+    })),
     people: args.draft.people.map(({ key, name, userId }) => ({ key, name, userId })),
     extraRecipients: args.draft.extraRecipients,
   };
@@ -118,7 +134,8 @@ export function allowedUserIds(draft: Draft, replyText: string): string[] {
   return [...ids];
 }
 
-const nonEmpty = (s: string | null | undefined): s is string => typeof s === "string" && s.trim() !== "";
+const nonEmpty = (s: string | null | undefined): s is string =>
+  typeof s === "string" && s.trim() !== "";
 
 /** Validate LLM ops against the draft; invalid ones are moved to notApplied with a reason. */
 export function validateOps(
@@ -131,7 +148,8 @@ export function validateOps(
   const allow = new Set(allowed);
   const actionKeys = new Set(draft.actions.map((a) => a.key));
   const personKeys = new Set(draft.people.map((p) => p.key));
-  const reject = (r: RawOp, why: string) => notApplied.push(`${r.type}${r.key ? ` ${r.key}` : ""}: ${why}`);
+  const reject = (r: RawOp, why: string) =>
+    notApplied.push(`${r.type}${r.key ? ` ${r.key}` : ""}: ${why}`);
   const userOk = (u: string | null | undefined) => !nonEmpty(u) || allow.has(u);
 
   for (const r of raw) {
@@ -162,7 +180,8 @@ export function validateOps(
           if (nonEmpty(r.title)) op.title = r.title.trim();
           if (nonEmpty(r.ownerId)) op.ownerId = r.ownerId;
           if (nonEmpty(r.due)) op.due = r.due;
-          if (op.title === undefined && op.ownerId === undefined && op.due === undefined) reject(r, "nothing to change");
+          if (op.title === undefined && op.ownerId === undefined && op.due === undefined)
+            reject(r, "nothing to change");
           else ops.push(op);
         }
         break;
@@ -174,7 +193,12 @@ export function validateOps(
       case "person.map":
         if (!r.personKey || !personKeys.has(r.personKey)) reject(r, "unknown person");
         else if (!userOk(r.userId)) reject(r, "user must be @mentioned");
-        else ops.push({ type: "person.map", personKey: r.personKey, userId: nonEmpty(r.userId) ? r.userId : null });
+        else
+          ops.push({
+            type: "person.map",
+            personKey: r.personKey,
+            userId: nonEmpty(r.userId) ? r.userId : null,
+          });
         break;
       case "recipient.add":
       case "recipient.remove":
@@ -183,7 +207,8 @@ export function validateOps(
         break;
       case "meta.set":
         if (!r.field) reject(r, "missing field");
-        else if (r.value === null || (r.field !== "attendees" && !nonEmpty(r.value))) reject(r, "missing value");
+        else if (r.value === null || (r.field !== "attendees" && !nonEmpty(r.value)))
+          reject(r, "missing value");
         else if (r.field === "date" && !isIsoDate(r.value)) reject(r, "invalid date");
         else ops.push({ type: "meta.set", field: r.field, value: r.value.trim() });
         break;
@@ -212,7 +237,14 @@ export function applyOps(
     switch (op.type) {
       case "action.add": {
         const key = `A${d.nextActionSeq}`;
-        d.actions.push({ key, title: op.title, ownerHint: null, ownerId: op.ownerId, due: op.due, dueHint: null });
+        d.actions.push({
+          key,
+          title: op.title,
+          ownerHint: null,
+          ownerId: op.ownerId,
+          due: op.due,
+          dueHint: null,
+        });
         d.nextActionSeq += 1;
         break;
       }
@@ -293,9 +325,20 @@ export function describeOp(op: Op, draft: Draft): string {
 }
 
 /** Ask the LLM for an edit plan and validate it against the draft. */
-export async function planEdit(cfg: LlmConfig, draft: Draft, narrative: Narrative, instruction: string) {
+export async function planEdit(
+  cfg: LlmConfig,
+  draft: Draft,
+  narrative: Narrative,
+  instruction: string,
+) {
   const allowed = allowedUserIds(draft, instruction);
-  const prompt = editUserPrompt({ draft, narrative, instruction, allowedUserIds: allowed, today: new Date().toISOString().slice(0, 10) });
+  const prompt = editUserPrompt({
+    draft,
+    narrative,
+    instruction,
+    allowedUserIds: allowed,
+    today: new Date().toISOString().slice(0, 10),
+  });
   const plan = await structured(cfg, EditPlanSchema, "EditPlan", EDIT_SYSTEM, prompt);
   const { ops, notApplied } = validateOps(plan.ops, draft, allowed);
   return { ops, summary: plan.summary, notApplied: [...plan.notApplied, ...notApplied] };

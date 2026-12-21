@@ -43,7 +43,12 @@ async function main() {
     logLevel: cfg.LOG_LEVEL === "debug" ? LogLevel.DEBUG : LogLevel.INFO,
   });
   // Bolt's own client handles Socket Mode acks; app work goes through the 10 s-timeout client.
-  const ctx: Ctx = { cfg, db: openDb(cfg.DB_PATH), client: createSlackClient(cfg.SLACK_BOT_TOKEN), log };
+  const ctx: Ctx = {
+    cfg,
+    db: openDb(cfg.DB_PATH),
+    client: createSlackClient(cfg.SLACK_BOT_TOKEN),
+    log,
+  };
 
   // message.im covers uploads and thread replies (§9). Bolt acks events itself; work runs un-awaited.
   app.event("message", async ({ event, context }) => {
@@ -61,7 +66,13 @@ async function main() {
             hasFiles: (m.files?.length ?? 0) > 0,
           })
         : m.files?.length
-          ? handleUpload(ctx, { channel: m.channel, user: m.user, ts: m.ts, files: m.files, retryNum: context.retryNum })
+          ? handleUpload(ctx, {
+              channel: m.channel,
+              user: m.user,
+              ts: m.ts,
+              files: m.files,
+              retryNum: context.retryNum,
+            })
           : Promise.resolve();
     void job.catch((e) => log.error("message handler failed", errMsg(e)));
   });

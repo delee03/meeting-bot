@@ -21,24 +21,31 @@ async function readBack(id: string, label: string) {
   console.log(`\n##### read-back: ${label}`);
   const info = await call(web, "files.info", { file: id });
   const f = (info?.file ?? {}) as Record<string, string>;
-  console.log(`permalink=${f.permalink} url_private_download=${f.url_private_download ? "yes" : "no"} filetype=${f.filetype}`);
+  console.log(
+    `permalink=${f.permalink} url_private_download=${f.url_private_download ? "yes" : "no"} filetype=${f.filetype}`,
+  );
   const url = f.url_private_download ?? f.url_private;
   if (url) await download(url, token);
 }
 
-const created = await call(web, "canvases.create", { title: "WF02 spike canvas", document_content: md(SAMPLE) });
+const created = await call(web, "canvases.create", {
+  title: "WF02 spike canvas",
+  document_content: md(SAMPLE),
+});
 const canvasId = (created?.canvas_id ?? created?.id) as string | undefined;
 if (!canvasId) throw new Error("no canvas_id in canvases.create response; stop");
 
 const open = await call(web, "conversations.open", { users: uploader });
-const dm = arg("dm") ?? ((open?.channel as { id?: string } | undefined)?.id ?? "");
+const dm = arg("dm") ?? (open?.channel as { id?: string } | undefined)?.id ?? "";
 const info0 = await call(web, "files.info", { file: canvasId });
 const permalink = ((info0?.file ?? {}) as { permalink?: string }).permalink;
 if (dm) await call(web, "chat.postMessage", { channel: dm, text: `Spike canvas: ${permalink}` });
 
 await readBack(canvasId, "right after create");
 await readBack(canvasId, "second read (stability)");
-await pause("As U1: open the canvas from the DM and edit the Summary text. As U4 (link by hand): try to edit. Then press Enter");
+await pause(
+  "As U1: open the canvas from the DM and edit the Summary text. As U4 (link by hand): try to edit. Then press Enter",
+);
 const t0 = Date.now();
 await readBack(canvasId, "after U1 edit");
 await new Promise((r) => setTimeout(r, 5000));
@@ -54,11 +61,23 @@ for (const criteria of [
 
 await call(web, "canvases.edit", {
   canvas_id: canvasId,
-  changes: [{ operation: "insert_at_start", document_content: md("## Meeting details\n\n- Date: 2026-12-21\n") }],
+  changes: [
+    {
+      operation: "insert_at_start",
+      document_content: md("## Meeting details\n\n- Date: 2026-12-21\n"),
+    },
+  ],
 });
 await call(web, "canvases.edit", {
   canvas_id: canvasId,
-  changes: [{ operation: "insert_at_end", document_content: md(`## Actions\n\n- A1: Spike action — ![](@${uploader}) — due 2026-12-24\n`) }],
+  changes: [
+    {
+      operation: "insert_at_end",
+      document_content: md(
+        `## Actions\n\n- A1: Spike action — ![](@${uploader}) — due 2026-12-24\n`,
+      ),
+    },
+  ],
 });
 await readBack(canvasId, "after insert_at_start/end");
 
@@ -70,7 +89,13 @@ const decId = ((dec?.sections ?? []) as { id: string }[])[0]?.id;
 if (decId) {
   await call(web, "canvases.edit", {
     canvas_id: canvasId,
-    changes: [{ operation: "replace", section_id: decId, document_content: md("## Decisions\n\n- Replaced decision\n") }],
+    changes: [
+      {
+        operation: "replace",
+        section_id: decId,
+        document_content: md("## Decisions\n\n- Replaced decision\n"),
+      },
+    ],
   });
   await readBack(canvasId, "after section replace (heading-only or whole section?)");
 }
@@ -80,11 +105,21 @@ await call(web, "canvases.edit", {
   changes: [{ operation: "rename", title_content: md("WF02 spike canvas (renamed)") }],
 });
 
-await call(web, "canvases.access.set", { canvas_id: canvasId, access_level: "read", user_ids: [uploader] });
+await call(web, "canvases.access.set", {
+  canvas_id: canvasId,
+  access_level: "read",
+  user_ids: [uploader],
+});
 await pause("Lock by user_ids applied. As U1: can you still edit? Enter");
 if (dm) {
-  await call(web, "canvases.access.set", { canvas_id: canvasId, access_level: "read", channel_ids: [dm] });
-  await pause("Lock by channel_ids applied. As U1: can you still edit? As U2 (link in a DM): can you open it? Enter");
+  await call(web, "canvases.access.set", {
+    canvas_id: canvasId,
+    access_level: "read",
+    channel_ids: [dm],
+  });
+  await pause(
+    "Lock by channel_ids applied. As U1: can you still edit? As U2 (link in a DM): can you open it? Enter",
+  );
 }
 
 await call(web, "canvases.edit", {

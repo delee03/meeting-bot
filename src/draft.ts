@@ -107,7 +107,7 @@ export function normaliseDraft(out: MinutesDraftOut): { draft: Draft; narrative:
       ownerHint: clean(a.ownerName),
       ownerId: null,
       due,
-      dueHint: due ? null : clean(a.dueText) ?? clean(a.dueDate),
+      dueHint: due ? null : (clean(a.dueText) ?? clean(a.dueDate)),
     });
   }
 
@@ -169,14 +169,19 @@ export function mapPerson(draft: Draft, personKey: string, userId: string | null
   const people = draft.people.map((p) => (p.key === personKey ? { ...p, userId } : p));
   const actions = userId
     ? draft.actions.map((a) =>
-        !a.ownerId && a.ownerHint && nameKey(a.ownerHint) === nameKey(person.name) ? { ...a, ownerId: userId } : a,
+        !a.ownerId && a.ownerHint && nameKey(a.ownerHint) === nameKey(person.name)
+          ? { ...a, ownerId: userId }
+          : a,
       )
     : draft.actions;
   return { ...draft, people, actions };
 }
 
 /** Confirm gate (BR-10, D16): every action needs title, owner and due date; at least one recipient; no pending edit. */
-export function validateDraft(draft: Draft, opts: { pendingEdit?: boolean } = {}): { ok: boolean; problems: string[] } {
+export function validateDraft(
+  draft: Draft,
+  opts: { pendingEdit?: boolean } = {},
+): { ok: boolean; problems: string[] } {
   const problems: string[] = [];
   for (const a of draft.actions) {
     const missing: string[] = [];

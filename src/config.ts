@@ -24,7 +24,10 @@ export type Config = z.infer<typeof ConfigSchema>;
 function parse<T extends z.ZodTypeAny>(schema: T, env: NodeJS.ProcessEnv): z.infer<T> {
   const r = schema.safeParse(env);
   // Only field names are printed, never values.
-  if (!r.success) throw new Error(`Invalid configuration: ${r.error.issues.map((i) => i.path.join(".")).join(", ")}`);
+  if (!r.success)
+    throw new Error(
+      `Invalid configuration: ${r.error.issues.map((i) => i.path.join(".")).join(", ")}`,
+    );
   return r.data;
 }
 
@@ -53,5 +56,6 @@ export function shouldFail(spec: string, kind: FaultKind, id?: string): boolean 
 }
 
 export function maybeFail(ctx: Ctx, kind: FaultKind, id?: string): void {
-  if (shouldFail(ctx.cfg.FAULT_INJECT, kind, id)) throw new Error(`FAULT_INJECT ${kind}${id ? `:${id}` : ""}`);
+  if (shouldFail(ctx.cfg.FAULT_INJECT, kind, id))
+    throw new Error(`FAULT_INJECT ${kind}${id ? `:${id}` : ""}`);
 }

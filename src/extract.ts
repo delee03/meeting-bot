@@ -3,7 +3,10 @@ export type SupportedType = "txt" | "md" | "docx";
 const MIN_TEXT_CHARS = 40;
 
 /** Type by extension plus Slack `filetype` (D7). .vtt and everything else is unsupported. */
-export function detectType(fileName: string | null, slackFiletype: string | null): SupportedType | null {
+export function detectType(
+  fileName: string | null,
+  slackFiletype: string | null,
+): SupportedType | null {
   const ext = (fileName ?? "").toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? "";
   if (ext === "txt" || ext === "md" || ext === "docx") return ext;
   if (ext === "markdown") return "md";
@@ -15,16 +18,9 @@ export function detectType(fileName: string | null, slackFiletype: string | null
   return null;
 }
 
-/** Decode text: UTF-8 (BOM stripped) or UTF-16 LE/BE by BOM. NFC-normalised. */
+/** UTF-8 only; TextDecoder drops a leading BOM. Vietnamese text is NFC-normalised. */
 export function decodeText(buf: Uint8Array): string {
-  let text: string;
-  if (buf[0] === 0xff && buf[1] === 0xfe) text = new TextDecoder("utf-16le").decode(buf.subarray(2));
-  else if (buf[0] === 0xfe && buf[1] === 0xff) text = new TextDecoder("utf-16be").decode(buf.subarray(2));
-  else {
-    const start = buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf ? 3 : 0;
-    text = new TextDecoder("utf-8").decode(buf.subarray(start));
-  }
-  return text.replace(/\r\n?/g, "\n").normalize("NFC");
+  return new TextDecoder().decode(buf).replace(/\r\n?/g, "\n").normalize("NFC");
 }
 
 export async function extractText(type: SupportedType, buf: Buffer): Promise<string> {

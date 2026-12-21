@@ -24,11 +24,11 @@ and DMs each assignee.
 
 ## Setup
 
-1. Create the app: <https://api.slack.com/apps> → *Create New App* → *From a manifest* → paste
+1. Create the app: <https://api.slack.com/apps> → _Create New App_ → _From a manifest_ → paste
    `manifest.yaml`. Install it to the workspace.
 2. Tokens:
-   - *OAuth & Permissions* → Bot User OAuth Token (`xoxb-…`) → `SLACK_BOT_TOKEN`
-   - *Basic Information* → App-Level Tokens → create one with `connections:write` (`xapp-…`)
+   - _OAuth & Permissions_ → Bot User OAuth Token (`xoxb-…`) → `SLACK_BOT_TOKEN`
+   - _Basic Information_ → App-Level Tokens → create one with `connections:write` (`xapp-…`)
      → `SLACK_APP_TOKEN`
 3. `cp .env.example .env` and fill it in. Never commit `.env`.
 4. `pnpm install`
@@ -77,14 +77,14 @@ field at a time, `slackLists.items.list`, an optional DM of the List link and `s
 
 Write the findings to `api-facts.md` in the run directory. Code that depends on M0:
 
-| Finding | Where to change |
-|---|---|
-| Lock works by `channel_ids`, not `user_ids` | `lockCanvas` in `src/slack-api.ts` |
+| Finding                                                | Where to change                              |
+| ------------------------------------------------------ | -------------------------------------------- |
+| Lock works by `channel_ids`, not `user_ids`            | `lockCanvas` in `src/slack-api.ts`           |
 | Default sharing is not enough for canvas or List (D34) | add an `access.set` call in `src/publish.ts` |
-| Canvas mentions `![](@U…)` do not render | `mention` in `src/canvas.ts` |
-| Section `replace` replaces only the heading | `upsertSection` in `src/slack-api.ts` |
-| Request or response shapes differ | `src/slack-api.ts` |
-| Read-back is HTML/markdown in another form | `canvasToText` in `src/canvas.ts` |
+| Canvas mentions `![](@U…)` do not render               | `mention` in `src/canvas.ts`                 |
+| Section `replace` replaces only the heading            | `upsertSection` in `src/slack-api.ts`        |
+| Request or response shapes differ                      | `src/slack-api.ts`                           |
+| Read-back is HTML/markdown in another form             | `canvasToText` in `src/canvas.ts`            |
 
 If canvas read-back does not return usable text, stop and re-plan (no modal fallback).
 
@@ -99,14 +99,14 @@ directory's `plan.md` §13. Short form:
    ownerless "notify support". Confirm is missing because actions lack owners.
 3. Map names to users with the recipient pickers (owners fill in for matching names). Delete
    "notify support"; change a due date.
-4. Edit a decision in the canvas; *Show changes* shows only that edit.
+4. Edit a decision in the canvas; _Show changes_ shows only that edit.
 5. Reply in the thread: `Add an action for <@U3> to prepare the QA test plan by Dec 29` → preview →
    Apply. Reply `Assign the load test to Thanh` → listed as not applied → Discard.
 6. Click Confirm & publish twice. One publish: canvas locked with Details and Actions, DMs to U1–U3,
-   one List with the actions, assignee DMs. Card: *Published and actions assigned*.
+   one List with the actions, assignee DMs. Card: _Published and actions assigned_.
 7. Fault tests: restart with `FAULT_INJECT=dm:U3,item:A2` and publish a fresh upload → incomplete
    states; restart without it and click Retry → only the failed parts are redone.
-   `FAULT_INJECT=lock` → *Not published*, nothing sent, canvas still editable.
+   `FAULT_INJECT=lock` → _Not published_, nothing sent, canvas still editable.
 8. Kill the process during publish and restart → the pipeline resumes without duplicates.
 9. Upload again and Cancel → canvas deleted, no List.
 10. Upload `fixtures/vi-notes.docx` → Vietnamese headings and card, blank metadata. Upload

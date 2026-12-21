@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { allowedUserIds, applyOps, describeOp, mentionsIn, sectionHash, validateOps, type RawOp } from "../src/edit.ts";
+import {
+  allowedUserIds,
+  applyOps,
+  describeOp,
+  mentionsIn,
+  sectionHash,
+  validateOps,
+  type RawOp,
+} from "../src/edit.ts";
 import { makeDraft } from "./helpers.ts";
 
 const raw = (o: Partial<RawOp> & Pick<RawOp, "type">): RawOp => ({
@@ -41,7 +49,12 @@ describe("validateOps", () => {
       d,
       ["U3"],
     );
-    expect(ops.map((o) => o.type)).toEqual(["action.add", "person.map", "meta.set", "section.replace"]);
+    expect(ops.map((o) => o.type)).toEqual([
+      "action.add",
+      "person.map",
+      "meta.set",
+      "section.replace",
+    ]);
     expect(notApplied).toEqual([
       "action.update A9: unknown action",
       "action.update A1: owner must be @mentioned",
@@ -63,7 +76,10 @@ describe("applyOps", () => {
       { type: "meta.set", field: "attendees", value: "A, B ,," },
       { type: "section.replace", section: "summary", markdown: "New." },
     ]);
-    expect(draft.actions.map((a) => `${a.key}:${a.ownerId}:${a.due}`)).toEqual(["A1:U2:2026-12-25", "A3:U3:2026-12-29"]);
+    expect(draft.actions.map((a) => `${a.key}:${a.ownerId}:${a.due}`)).toEqual([
+      "A1:U2:2026-12-25",
+      "A3:U3:2026-12-29",
+    ]);
     expect(draft.nextActionSeq).toBe(4);
     expect(draft.extraRecipients).toEqual(["U5"]);
     expect(draft.meta.attendees).toEqual(["A", "B"]);
@@ -81,7 +97,9 @@ describe("applyOps", () => {
 
   it("describes ops for the preview", () => {
     const d = makeDraft();
-    expect(describeOp({ type: "action.update", key: "A1", ownerId: "U2" }, d)).toBe("A1 owner: — → <@U2>");
+    expect(describeOp({ type: "action.update", key: "A1", ownerId: "U2" }, d)).toBe(
+      "A1 owner: — → <@U2>",
+    );
     expect(describeOp({ type: "action.delete", key: "A2" }, d)).toBe("− delete A2: Notify support");
   });
 

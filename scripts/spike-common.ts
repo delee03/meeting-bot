@@ -7,7 +7,11 @@ export function client(): { web: WebClient; token: string } {
   return { web: new WebClient(token, { retryConfig: { retries: 0 } }), token };
 }
 
-export async function call(web: WebClient, method: string, args: Record<string, unknown>): Promise<Record<string, unknown> | null> {
+export async function call(
+  web: WebClient,
+  method: string,
+  args: Record<string, unknown>,
+): Promise<Record<string, unknown> | null> {
   console.log(`\n=== ${method}\n>>> ${JSON.stringify(args)}`);
   try {
     const r = (await web.apiCall(method, args)) as Record<string, unknown>;
@@ -24,7 +28,9 @@ export async function call(web: WebClient, method: string, args: Record<string, 
 export async function download(url: string, token: string): Promise<string> {
   const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
   const body = await res.text();
-  console.log(`<<< GET ${new URL(url).pathname} HTTP ${res.status} ${res.headers.get("content-type")}\n${body}`);
+  console.log(
+    `<<< GET ${new URL(url).pathname} HTTP ${res.status} ${res.headers.get("content-type")}\n${body}`,
+  );
   return body;
 }
 
@@ -36,5 +42,7 @@ export function pause(prompt: string): Promise<void> {
 
 export function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
-  return i >= 0 ? process.argv[i + 1] : process.env[`SPIKE_${name.toUpperCase().replace(/-/g, "_")}`];
+  return i >= 0
+    ? process.argv[i + 1]
+    : process.env[`SPIKE_${name.toUpperCase().replace(/-/g, "_")}`];
 }
