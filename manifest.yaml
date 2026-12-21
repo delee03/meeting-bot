@@ -1,0 +1,33 @@
+# Slack app manifest for the WF02 PoC. Scope names for Lists/Canvases are unverified until M0.
+display_information:
+  name: Meeting Minutes PoC
+  description: Drafts meeting minutes from an uploaded transcript and tracks actions in a Slack List.
+features:
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+  bot_user:
+    display_name: Meeting Minutes
+    always_online: true
+oauth_config:
+  scopes:
+    bot:
+      - chat:write
+      - im:history
+      - im:write
+      - files:read
+      - users:read
+      - canvases:write
+      - canvases:read
+      - lists:write
+      - lists:read
+settings:
+  event_subscriptions:
+    bot_events:
+      - message.im
+  interactivity:
+    is_enabled: true
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false
