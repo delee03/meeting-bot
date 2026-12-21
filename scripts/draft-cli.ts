@@ -5,10 +5,10 @@
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { loadLlmConfig } from "../src/config.ts";
-import { normaliseDraft } from "../src/draft/model.ts";
-import { renderNarrative } from "../src/draft/render-canvas.ts";
-import { detectType, extractText, isTooShort } from "../src/ingest/extract.ts";
-import { draftMinutes } from "../src/llm/draft.ts";
+import { normaliseDraft } from "../src/draft.ts";
+import { renderNarrative } from "../src/canvas.ts";
+import { detectType, extractText, isTooShort } from "../src/extract.ts";
+import { draftMinutes } from "../src/llm.ts";
 
 const path = process.argv[2];
 if (!path) throw new Error("usage: pnpm draft <file.txt|.md|.docx>");

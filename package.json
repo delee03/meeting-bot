@@ -21,6 +21,7 @@
   "dependencies": {
     "@ai-sdk/openai-compatible": "^1.0.0",
     "@slack/bolt": "^4.4.0",
+    "@slack/types": "^2.14.0",
     "@slack/web-api": "^7.9.0",
     "ai": "^5.0.0",
     "better-sqlite3": "^12.2.0",

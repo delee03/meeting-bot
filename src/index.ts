@@ -1,25 +1,9 @@
 import { App, LogLevel } from "@slack/bolt";
-import { loadConfig } from "./config.ts";
-import { errMsg, type Ctx, type Logger } from "./context.ts";
-import { openDb } from "./db/migrate.ts";
-import { Repo } from "./db/repo.ts";
-import { setFaults } from "./faults.ts";
-import { runPublish } from "./publish/pipeline.ts";
-import { handleAction } from "./slack/handlers/actions.ts";
-import { handleThreadReply } from "./slack/handlers/thread-reply.ts";
-import { handleUpload } from "./slack/handlers/upload.ts";
-
-const LEVELS = ["debug", "info", "warn", "error"] as const;
-
-function makeLogger(level: (typeof LEVELS)[number]): Logger {
-  const min = LEVELS.indexOf(level);
-  const at =
-    (l: (typeof LEVELS)[number]) =>
-    (...a: unknown[]) => {
-      if (LEVELS.indexOf(l) >= min) console[l === "debug" ? "log" : l](new Date().toISOString(), l.toUpperCase(), ...a);
-    };
-  return { debug: at("debug"), info: at("info"), warn: at("warn"), error: at("error") };
-}
+import { errMsg, loadConfig, type Ctx } from "./config.ts";
+import { openDb, recoverOnStartup } from "./db.ts";
+import { handleAction, handleThreadReply, handleUpload } from "./handlers.ts";
+import { runPublish } from "./publish.ts";
+import { createSlackClient } from "./slack-api.ts";
 
 interface ImMessage {
   channel?: string;
@@ -36,9 +20,8 @@ interface ImMessage {
 interface BlockActionBody {
   user: { id: string };
   trigger_id?: string;
-  channel?: { id: string };
   message?: { ts: string };
-  container?: { message_ts?: string; channel_id?: string };
+  container?: { message_ts?: string };
 }
 
 interface ActionElement {
@@ -51,9 +34,7 @@ interface ActionElement {
 
 async function main() {
   const cfg = loadConfig();
-  setFaults(cfg.FAULT_INJECT);
-  const log = makeLogger(cfg.LOG_LEVEL);
-  const repo = new Repo(openDb(cfg.DB_PATH));
+  const log = console;
 
   const app = new App({
     token: cfg.SLACK_BOT_TOKEN,
@@ -61,7 +42,8 @@ async function main() {
     socketMode: true,
     logLevel: cfg.LOG_LEVEL === "debug" ? LogLevel.DEBUG : LogLevel.INFO,
   });
-  const ctx: Ctx = { cfg, repo, client: app.client, log };
+  // Bolt's own client handles Socket Mode acks; app work goes through the 10 s-timeout client.
+  const ctx: Ctx = { cfg, db: openDb(cfg.DB_PATH), client: createSlackClient(cfg.SLACK_BOT_TOKEN), log };
 
   // message.im covers uploads and thread replies (§9). Bolt acks events itself; work runs un-awaited.
   app.event("message", async ({ event, context }) => {
@@ -96,7 +78,6 @@ async function main() {
       selectedUsers: a.selected_users,
       selectedDate: a.selected_date,
       triggerId: b.trigger_id,
-      channelId: b.channel?.id ?? b.container?.channel_id,
       messageTs: b.message?.ts ?? b.container?.message_ts,
     }).catch((e) => log.error("action handler failed", errMsg(e)));
   });
@@ -105,9 +86,9 @@ async function main() {
   log.info("WF02 meeting bot running (Socket Mode)");
 
   // Startup resume (§2): PUBLISHING rows re-run; interrupted drafts become DRAFT_FAILED.
-  for (const row of repo.recoverOnStartup()) {
-    log.info("resuming publish", { meetingId: row.id });
-    void runPublish(ctx, row.id).catch((e) => log.error("resume failed", errMsg(e)));
+  for (const id of recoverOnStartup(ctx.db)) {
+    log.info("resuming publish", { meetingId: id });
+    void runPublish(ctx, id).catch((e) => log.error("resume failed", errMsg(e)));
   }
 }
 

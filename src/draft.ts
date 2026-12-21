@@ -1,8 +1,8 @@
-import type { MinutesDraftOut } from "../llm/schema.ts";
+import type { MinutesDraftOut } from "./llm.ts";
 
 export type Lang = "vi" | "en";
 
-export interface DraftMeta {
+interface DraftMeta {
   title: string | null;
   date: string | null;
   hostName: string | null;
@@ -22,7 +22,7 @@ export interface DraftAction {
   dueHint: string | null;
 }
 
-export interface DraftPerson {
+interface DraftPerson {
   key: string;
   name: string;
   source: "host" | "attendee" | "mentioned" | "owner";
@@ -52,17 +52,17 @@ export function isIsoDate(s: string | null | undefined): s is string {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
 
-export function clean(s: string | null | undefined): string | null {
+function clean(s: string | null | undefined): string | null {
   if (s === null || s === undefined) return null;
   const t = s.normalize("NFC").replace(/\s+/g, " ").trim();
   return t === "" ? null : t;
 }
 
-export function cleanBlock(s: string): string {
+function cleanBlock(s: string): string {
   return s.normalize("NFC").replace(/\r\n?/g, "\n").trim();
 }
 
-export function nameKey(s: string): string {
+function nameKey(s: string): string {
   return s.normalize("NFC").trim().toLocaleLowerCase().replace(/\s+/g, " ");
 }
 
@@ -173,4 +173,19 @@ export function mapPerson(draft: Draft, personKey: string, userId: string | null
       )
     : draft.actions;
   return { ...draft, people, actions };
+}
+
+/** Confirm gate (BR-10, D16): every action needs title, owner and due date; at least one recipient; no pending edit. */
+export function validateDraft(draft: Draft, opts: { pendingEdit?: boolean } = {}): { ok: boolean; problems: string[] } {
+  const problems: string[] = [];
+  for (const a of draft.actions) {
+    const missing: string[] = [];
+    if (!a.title.trim()) missing.push("title");
+    if (!a.ownerId) missing.push("owner");
+    if (!a.due) missing.push("due date");
+    if (missing.length) problems.push(`${a.key} needs ${missing.join(" and ")}`);
+  }
+  if (recipientIds(draft).length === 0) problems.push("Pick at least one recipient");
+  if (opts.pendingEdit) problems.push("Apply or discard the pending edit first");
+  return { ok: problems.length === 0, problems };
 }

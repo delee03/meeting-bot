@@ -3,12 +3,12 @@
  *
  *   pnpm spike:lists --assignee U0... [--canvas-url https://...] [--dm-to U0...]
  *
- * Tries the column schema used by src/publish/list.ts, then items.create with every field type,
+ * Tries the column schema used by src/publish.ts, then items.create with every field type,
  * items.list, and (optionally) access.set. Record the findings in api-facts.md in the run dir.
  */
 import { arg, call, client, pause } from "./spike-common.ts";
-import { listColumns } from "../src/publish/list.ts";
-import { toField } from "../src/slack/api/lists.ts";
+import { listColumns } from "../src/publish.ts";
+import { listField } from "../src/slack-api.ts";
 
 const { web } = client();
 const assignee = arg("assignee");
@@ -43,12 +43,12 @@ console.log(`\ncolumns found: ${JSON.stringify(schema.map((c) => ({ id: c.id, ke
 const col = (key: string) => schema.find((c) => c.key === key || c.name === columns.find((x) => x.key === key)?.name)?.id;
 
 const fields = [
-  col("action") && toField(col("action")!, { kind: "text", text: "Spike action" }),
-  col("assignee") && toField(col("assignee")!, { kind: "user", userId: assignee }),
-  col("due") && toField(col("due")!, { kind: "date", date: "2026-12-24" }),
-  col("status") && toField(col("status")!, { kind: "select", value: "not_started" }),
-  col("minutes") && toField(col("minutes")!, { kind: "link", url: canvasUrl }),
-  col("action_id") && toField(col("action_id")!, { kind: "text", text: "M0-A1" }),
+  col("action") && listField(col("action")!, { text: "Spike action" }),
+  col("assignee") && listField(col("assignee")!, { user: assignee }),
+  col("due") && listField(col("due")!, { date: "2026-12-24" }),
+  col("status") && listField(col("status")!, { select: "not_started" }),
+  col("minutes") && listField(col("minutes")!, { link: canvasUrl }),
+  col("action_id") && listField(col("action_id")!, { text: "M0-A1" }),
 ].filter(Boolean);
 await call(web, "slackLists.items.create", { list_id: listId, initial_fields: fields });
 // One field at a time, to see which shapes are rejected.

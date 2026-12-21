@@ -1,54 +1,57 @@
+import type { WebClient } from "@slack/web-api";
 import { z } from "zod";
+import type { DB } from "./db.ts";
 
-const bool = z
-  .enum(["true", "false", "1", "0", ""])
-  .optional()
-  .transform((v) => v === undefined || v === "" || v === "true" || v === "1");
-
-const ConfigSchema = z.object({
-  SLACK_BOT_TOKEN: z.string().startsWith("xoxb-"),
-  SLACK_APP_TOKEN: z.string().startsWith("xapp-"),
+const LlmSchema = z.object({
   LITELLM_BASE_URL: z.string().url(),
   LITELLM_API_KEY: z.string().min(1),
   LLM_MODEL: z.string().min(1),
   LLM_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
-  LLM_STRUCTURED_OUTPUTS: bool,
+  LLM_STRUCTURED_OUTPUTS: z.enum(["true", "false"]).default("true"),
+});
+
+const ConfigSchema = LlmSchema.extend({
+  SLACK_BOT_TOKEN: z.string().startsWith("xoxb-"),
+  SLACK_APP_TOKEN: z.string().startsWith("xapp-"),
   DB_PATH: z.string().default("./data/wf02.db"),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
-  LOCK_MODE: z.enum(["user", "channel"]).default("user"),
-  GRANT_ACCESS: z.string().default(""),
   FAULT_INJECT: z.string().default(""),
 });
 
-export type Config = z.infer<typeof ConfigSchema> & {
-  grantCanvas: boolean;
-  grantList: boolean;
-};
+export type LlmConfig = z.infer<typeof LlmSchema>;
+export type Config = z.infer<typeof ConfigSchema>;
 
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const parsed = ConfigSchema.safeParse(env);
-  if (!parsed.success) {
-    const fields = parsed.error.issues.map((i) => i.path.join(".")).join(", ");
-    // Only field names are printed, never values.
-    throw new Error(`Invalid configuration: ${fields}`);
-  }
-  const grants = parsed.data.GRANT_ACCESS.split(",").map((s) => s.trim());
-  return {
-    ...parsed.data,
-    grantCanvas: grants.includes("canvas"),
-    grantList: grants.includes("list"),
-  };
+function parse<T extends z.ZodTypeAny>(schema: T, env: NodeJS.ProcessEnv): z.infer<T> {
+  const r = schema.safeParse(env);
+  // Only field names are printed, never values.
+  if (!r.success) throw new Error(`Invalid configuration: ${r.error.issues.map((i) => i.path.join(".")).join(", ")}`);
+  return r.data;
 }
 
-/** LLM-only config for scripts/draft-cli.ts (no Slack tokens needed). */
-export function loadLlmConfig(env: NodeJS.ProcessEnv = process.env) {
-  return ConfigSchema.pick({
-    LITELLM_BASE_URL: true,
-    LITELLM_API_KEY: true,
-    LLM_MODEL: true,
-    LLM_TIMEOUT_MS: true,
-    LLM_STRUCTURED_OUTPUTS: true,
-  }).parse(env);
+export const loadConfig = (env = process.env): Config => parse(ConfigSchema, env);
+export const loadLlmConfig = (env = process.env): LlmConfig => parse(LlmSchema, env);
+
+export interface Ctx {
+  cfg: Config;
+  db: DB;
+  client: WebClient;
+  log: Pick<Console, "info" | "warn" | "error">;
 }
 
-export type LlmConfig = ReturnType<typeof loadLlmConfig>;
+export function errMsg(e: unknown): string {
+  const err = e as { data?: { error?: string }; message?: string };
+  return err?.data?.error ?? err?.message ?? String(e);
+}
+
+// Dev-only fault injection for the e2e retry tests. FAULT_INJECT is a comma list of
+// `kind` or `kind:id`, e.g. `dm:U0ABC,item:A2,lock,assignee:U0DEF`.
+type FaultKind = "lock" | "canvas_write" | "list" | "dm" | "assignee" | "item";
+
+export function shouldFail(spec: string, kind: FaultKind, id?: string): boolean {
+  const faults = spec.split(",").map((s) => s.trim());
+  return faults.includes(kind) || (id !== undefined && faults.includes(`${kind}:${id}`));
+}
+
+export function maybeFail(ctx: Ctx, kind: FaultKind, id?: string): void {
+  if (shouldFail(ctx.cfg.FAULT_INJECT, kind, id)) throw new Error(`FAULT_INJECT ${kind}${id ? `:${id}` : ""}`);
+}

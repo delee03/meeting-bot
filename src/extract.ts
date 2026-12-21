@@ -1,6 +1,6 @@
 export type SupportedType = "txt" | "md" | "docx";
 
-export const MIN_TEXT_CHARS = 40;
+const MIN_TEXT_CHARS = 40;
 
 /** Type by extension plus Slack `filetype` (D7). .vtt and everything else is unsupported. */
 export function detectType(fileName: string | null, slackFiletype: string | null): SupportedType | null {
