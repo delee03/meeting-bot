@@ -13,6 +13,8 @@
     "dev": "node --env-file-if-exists=.env --watch src/index.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "test": "vitest run",
     "draft": "node --env-file-if-exists=.env scripts/draft-cli.ts",
     "spike:canvas": "node --env-file-if-exists=.env scripts/spike-canvas.ts",
@@ -34,6 +36,7 @@
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.16.0",
     "eslint": "^9.30.0",
+    "prettier": "^3.8.1",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.35.0",
     "vitest": "^3.2.4"
