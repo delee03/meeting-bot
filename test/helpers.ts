@@ -1,4 +1,4 @@
-import type { Draft } from "../src/draft/model.ts";
+import type { Draft } from "../src/draft.ts";
 
 export function makeDraft(over: Partial<Draft> = {}): Draft {
   return {

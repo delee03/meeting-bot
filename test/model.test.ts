@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { isIsoDate, mapPerson, normaliseDraft, recipientIds, unmappedNames } from "../src/draft/model.ts";
-import type { MinutesDraftOut } from "../src/llm/schema.ts";
+import { isIsoDate, mapPerson, normaliseDraft, recipientIds, unmappedNames } from "../src/draft.ts";
+import type { MinutesDraftOut } from "../src/llm.ts";
 import { makeDraft } from "./helpers.ts";
 
 const out: MinutesDraftOut = {

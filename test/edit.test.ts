@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyOps, describeOp, sectionHash } from "../src/edit/apply.ts";
-import type { RawOp } from "../src/edit/schema.ts";
-import { allowedUserIds, mentionsIn, validateOps } from "../src/edit/validate.ts";
+import { allowedUserIds, applyOps, describeOp, mentionsIn, sectionHash, validateOps, type RawOp } from "../src/edit.ts";
 import { makeDraft } from "./helpers.ts";
 
 const raw = (o: Partial<RawOp> & Pick<RawOp, "type">): RawOp => ({

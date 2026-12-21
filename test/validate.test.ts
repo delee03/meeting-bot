@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validateDraft } from "../src/draft/validate.ts";
+import { validateDraft } from "../src/draft.ts";
 import { makeDraft } from "./helpers.ts";
 
 describe("validateDraft", () => {
