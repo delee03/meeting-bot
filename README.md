@@ -11,9 +11,9 @@ plain-text instruction (preview, then Apply or Discard). Confirm & publish locks
 the Details and Actions blocks into it, DMs the recipients, creates one Slack List with the actions
 and DMs each assignee.
 
-> **Slack Canvas and Lists API calls are unverified.** They are isolated in
-> `src/slack/api/canvases.ts` and `src/slack/api/lists.ts`. Run the M0 spikes below with real tokens
-> before relying on anything else, and fix those two files from what the spikes print.
+> **Slack Canvas and Lists API calls are unverified.** Every Slack call is a small function in
+> `src/slack-api.ts`. Run the M0 spikes below with real tokens before relying on anything else, and
+> fix that file from what the spikes print.
 
 ## Requirements
 
@@ -54,7 +54,7 @@ pnpm draft fixtures/sample-meeting-transcript.txt
 ```bash
 pnpm typecheck      # tsc --noEmit
 pnpm lint           # eslint
-pnpm test           # vitest: pure functions (validate, outcome, edit ops, canvas parse, layout, extract)
+pnpm test           # vitest: validate, outcome, edit ops, canvas parse, card layout/chunking, extract
 ```
 
 ## M0 spikes (run first, with real tokens)
@@ -75,16 +75,16 @@ after the lock, delete. `spike-lists` covers: `slackLists.create` with the 6 typ
 the app (fallback `todo_mode`), column IDs, `slackLists.items.create` with all fields and with one
 field at a time, `slackLists.items.list`, an optional DM of the List link and `slackLists.access.set`.
 
-Write the findings to `api-facts.md` in the run directory. Settings that depend on M0:
+Write the findings to `api-facts.md` in the run directory. Code that depends on M0:
 
 | Finding | Where to change |
 |---|---|
-| Lock works by `user_ids` or by `channel_ids` | `LOCK_MODE=user\|channel` |
-| Default sharing is not enough for canvas or List | `GRANT_ACCESS=canvas,list` |
-| Canvas mentions `![](@U…)` do not render | `CANVAS_PLAIN_MENTIONS=true` |
-| Section `replace` replaces only the heading | `src/canvas/sections.ts` (`replaceWholeDocument`) |
-| Request or response shapes differ | `src/slack/api/canvases.ts`, `src/slack/api/lists.ts` |
-| Read-back is HTML/markdown in another form | `src/canvas/parse.ts` (`canvasToText`) |
+| Lock works by `channel_ids`, not `user_ids` | `lockCanvas` in `src/slack-api.ts` |
+| Default sharing is not enough for canvas or List (D34) | add an `access.set` call in `src/publish.ts` |
+| Canvas mentions `![](@U…)` do not render | `mention` in `src/canvas.ts` |
+| Section `replace` replaces only the heading | `upsertSection` in `src/slack-api.ts` |
+| Request or response shapes differ | `src/slack-api.ts` |
+| Read-back is HTML/markdown in another form | `canvasToText` in `src/canvas.ts` |
 
 If canvas read-back does not return usable text, stop and re-plan (no modal fallback).
 
@@ -115,22 +115,21 @@ directory's `plan.md` §13. Short form:
 ## Layout
 
 ```
-src/index.ts             Bolt app (Socket Mode), handler registration, startup resume
-src/config.ts            env parsing (zod)
-src/faults.ts            FAULT_INJECT (dev only)
-src/db/                  SQLite schema, migrations, repo with guarded state transitions
-src/ingest/              files.info + download, text/docx extraction
-src/llm/                 LiteLLM client, draft schema and prompt, structured-output wrapper
-src/draft/               draft model, normalisation, validation, canvas markdown
-src/canvas/              create, read-back, parse, section edits, lock
-src/edit/                thread-reply edit: schema, prompt, op validation, apply
-src/slack/api/           adapters for the unverified Canvas and Lists methods (+ files)
-src/slack/ui/            Block Kit: card, edit preview, Show changes modal
-src/slack/handlers/      upload, thread reply, block actions, views
-src/publish/             pipeline, canvas write, DMs, List and items, outcome
-scripts/                 M0 spikes and draft-cli
-fixtures/                test transcripts
-test/                    vitest unit tests
+src/index.ts       Bolt app (Socket Mode), event/action wiring, startup resume
+src/config.ts      env parsing (zod), Ctx, FAULT_INJECT
+src/db.ts          SQLite open + queries; guarded state transitions (schema in src/schema.sql)
+src/slack-api.ts   every Slack Web API call: messages, DMs, files, canvases, Lists
+src/llm.ts         LiteLLM via ai-sdk: draft schema, prompt, structured-output call
+src/extract.ts     file type detection, txt/md/docx text extraction
+src/draft.ts       draft model, normalisation, name mapping, Confirm validation
+src/canvas.ts      canvas markdown (narrative, Details, Actions) and read-back parsing
+src/edit.ts        thread-reply edit: LLM plan, op validation, apply, preview lines
+src/card.ts        Block Kit: card, edit preview, Show changes modal
+src/handlers.ts    upload + drafting, thread reply, block actions, card refresh
+src/publish.ts     publish pipeline, List columns/items, DMs, derived outcome
+scripts/           M0 spikes and draft-cli
+fixtures/          test transcripts
+test/              vitest unit tests
 ```
 
 ## Decisions applied in code
