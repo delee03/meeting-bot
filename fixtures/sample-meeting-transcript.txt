@@ -1,0 +1,23 @@
+Meeting: Sprint Planning - Release 2.4
+Date: December 21, 2026
+Host: Minh Tran
+Attendees: Minh Tran, Lan Nguyen, Duc Pham, Hoa Le
+
+[00:00:05] Minh Tran: Okay, let's start. Goal today is to agree the scope for release 2.4 and who owns what.
+[00:00:20] Lan Nguyen: The payment retry fix is done in staging. I think we can ship it in 2.4.
+[00:00:35] Minh Tran: Good. Decision: the payment retry fix is in scope for 2.4.
+[00:01:05] Duc Pham: The new dashboard is only half done. I don't think it can be ready this release.
+[00:01:20] Minh Tran: Agreed. Decision: the new dashboard moves to release 2.5.
+[00:02:00] Hoa Le: We still need to update the API documentation for the retry endpoint. I can take it and finish by December 24.
+[00:02:30] Minh Tran: Fine. Action: Hoa Le updates the API documentation, due December 24.
+[00:03:10] Lan Nguyen: Someone needs to run the load test on staging before release. I'll do it, due December 28.
+[00:03:30] Minh Tran: Action: Lan Nguyen runs the staging load test, due December 28.
+[00:04:15] Duc Pham: We should also tell support about the new retry behaviour.
+[00:04:30] Minh Tran: Yes, that needs to happen. Action: notify the support team about the retry behaviour. Nobody is assigned yet and no date.
+[00:05:10] Lan Nguyen: What about moving the database to a new region? Costs are lower there.
+[00:05:30] Duc Pham: I'm not sure about the migration risk. We need more data.
+[00:05:50] Minh Tran: Let's not decide today. Open issue: database region migration, to be discussed next sprint.
+[00:06:20] Hoa Le: Also Thanh from the QA team will help test the release. He is not in this meeting.
+[00:06:40] Minh Tran: Okay. Duc, please prepare the release notes by December 30.
+[00:06:55] Duc Pham: Sure.
+[00:07:10] Minh Tran: That's all. Thanks everyone.
