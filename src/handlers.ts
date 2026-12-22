@@ -197,7 +197,9 @@ export async function handleThreadReply(ctx: Ctx, ev: ReplyEvent): Promise<void>
   if (!store.claimEdit(row))
     return void (await reply(ctx, row, "Still working on your previous edit."));
   try {
+    // Read the version with the draft: the edit is planned against this pair.
     const draft = row.draft!;
+    const base = row.draft_version;
     const narrative = narrativeOf((await readCanvas(row.canvas_id!, ctx)).raw);
     const edit = await planEdit(ctx.cfg, draft, narrative, ev.text);
     const sectionHashes: Partial<Record<NarrativeSection, string>> = {};
@@ -206,9 +208,10 @@ export async function handleThreadReply(ctx: Ctx, ev: ReplyEvent): Promise<void>
         sectionHashes[op.section] = sectionHash(narrative[op.section]);
 
     if (row.state !== "DRAFT") return;
+    if (row.draft_version !== base)
+      return void (await reply(ctx, row, "The draft changed while I was working, reply again."));
     // A newer reply replaces the pending edit.
     await closePreview(ctx, row, row.pending_edit_ts, "Superseded");
-    const base = row.draft_version;
     const pending: PendingEdit = { ...edit, baseDraftVersion: base, sectionHashes };
     const ts = await postInThread(
       row.channel_id,
@@ -281,6 +284,8 @@ export async function handleAction(ctx: Ctx, p: ActionPayload): Promise<void> {
 async function confirm(ctx: Ctx, row: Meeting, p: ActionPayload): Promise<void> {
   if (row.state !== "DRAFT")
     return void (await ephemeral(ctx, row, p.userId, "This draft is closed."));
+  if (row.edit_busy)
+    return void (await ephemeral(ctx, row, p.userId, "An edit is still being processed."));
   const v = validateDraft(row.draft!, { pendingEdit: row.pending_edit !== null });
   if (!v.ok)
     return void (await ephemeral(ctx, row, p.userId, `Cannot confirm: ${v.problems.join("; ")}`));
@@ -327,39 +332,52 @@ async function applyEdit(ctx: Ctx, row: Meeting, p: ActionPayload): Promise<void
   ) {
     return void (await ephemeral(ctx, row, p.userId, "This edit is no longer pending."));
   }
+  // Same lock as thread-reply edits: no reply or second Apply can run in between.
+  if (!store.claimEdit(row))
+    return void (await ephemeral(ctx, row, p.userId, "An edit is still being processed."));
   const refuse = async (note: string) => {
+    store.setPendingEdit(row, null, null); // cleared first so a Slack error cannot leave it stuck
     await closePreview(ctx, row, previewTs, "Refused", note);
-    store.setPendingEdit(row, null, null);
     await refreshCard(ctx, row.id);
   };
-  if (row.draft_version !== pending.baseDraftVersion)
-    return refuse("the draft changed, reply again");
-
-  const draft = row.draft!;
-  const lang = draft.meta.language;
-  const { draft: next, sections } = applyOps(draft, pending.ops);
-  if (sections.length) {
-    const now = narrativeOf((await readCanvas(row.canvas_id!, ctx)).raw);
-    if (sections.some((s) => pending.sectionHashes[s.section] !== sectionHash(now[s.section]))) {
-      return refuse("the canvas changed, reply again");
+  try {
+    if (row.draft_version !== pending.baseDraftVersion)
+      return await refuse("the draft changed, reply again");
+    const draft = row.draft!;
+    const lang = draft.meta.language;
+    const { draft: next, sections } = applyOps(draft, pending.ops);
+    try {
+      if (sections.length) {
+        const now = narrativeOf((await readCanvas(row.canvas_id!, ctx)).raw);
+        if (
+          sections.some((s) => pending.sectionHashes[s.section] !== sectionHash(now[s.section]))
+        ) {
+          return await refuse("the canvas changed, reply again");
+        }
+      }
+      // Canvas first, then card data, so a failed canvas write leaves the card unchanged.
+      for (const s of sections) {
+        await upsertSection(
+          row.canvas_id!,
+          HEADINGS[lang][s.section],
+          renderSection(lang, s.section, s.markdown),
+          "required",
+          ctx,
+        );
+      }
+    } catch (e) {
+      ctx.log.error("apply failed", { meetingId: row.id, error: errMsg(e) });
+      return await refuse(`canvas update failed: ${errMsg(e)}`);
     }
+    if (!store.writeDraft(row, next, pending.baseDraftVersion))
+      return await refuse("the draft changed, reply again");
+    row.last_edit_summary = pending.summary;
+    store.setPendingEdit(row, null, null);
+    await closePreview(ctx, row, previewTs, "Applied");
+    await refreshCard(ctx, row.id);
+  } finally {
+    store.releaseEdit(row);
   }
-  // Card data first (version-guarded), then the canvas sections.
-  if (!store.writeDraft(row, next, pending.baseDraftVersion))
-    return refuse("the draft changed, reply again");
-  for (const s of sections) {
-    await upsertSection(
-      row.canvas_id!,
-      HEADINGS[lang][s.section],
-      renderSection(lang, s.section, s.markdown),
-      "required",
-      ctx,
-    );
-  }
-  row.last_edit_summary = pending.summary;
-  store.setPendingEdit(row, null, null);
-  await closePreview(ctx, row, previewTs, "Applied");
-  await refreshCard(ctx, row.id);
 }
 
 /** Show changes (D32): open "Loading…" within the 3 s trigger window, then fill in the diff. Any state. */

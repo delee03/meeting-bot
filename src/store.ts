@@ -146,9 +146,10 @@ export function writeDraft(m: Meeting, draft: Draft, expectedVersion?: number): 
   return true;
 }
 
-/** DRAFT → PUBLISHING at `version` with no pending edit (D36). */
+/** DRAFT → PUBLISHING at `version` with no pending or running edit (D36). */
 export function confirmMeeting(m: Meeting, version: number, userId: string): boolean {
-  if (m.state !== "DRAFT" || m.draft_version !== version || m.pending_edit) return false;
+  if (m.state !== "DRAFT" || m.draft_version !== version || m.pending_edit || m.edit_busy)
+    return false;
   m.state = "PUBLISHING";
   m.confirmed_by = userId;
   m.confirmed_at = new Date().toISOString();
