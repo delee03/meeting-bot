@@ -1,4 +1,4 @@
-import type { View } from "@slack/types";
+import type { KnownBlock, View } from "@slack/types";
 import { errMsg, type Ctx } from "./config.ts";
 import * as store from "./store.ts";
 import type { Meeting } from "./store.ts";
@@ -45,6 +45,15 @@ import {
   updateView,
   upsertSection,
 } from "./slack-api.ts";
+import {
+  TICK_MS,
+  beginStage,
+  endStatus,
+  getStatus,
+  statusBlock,
+  takeSend,
+  type Status,
+} from "./status.ts";
 
 const reply = (ctx: Ctx, row: Pick<Meeting, "channel_id" | "thread_ts">, text: string) =>
   postInThread(row.channel_id, row.thread_ts, text, ctx);
@@ -75,10 +84,73 @@ export async function refreshCard(ctx: Ctx, id: number): Promise<void> {
   const m = store.getMeeting(id);
   if (!m) return;
   const outcome = m.draft && m.confirmed_at ? deriveOutcome(m) : undefined;
-  const blocks = renderCard(m, outcome);
+  const s = getStatus(id);
+  const blocks = [...renderCard(m, outcome), ...(s ? [statusBlock(s, Date.now())] : [])];
   const text = cardText(m);
   if (m.card_ts) await updateMessage(m.channel_id, m.card_ts, text, ctx, blocks);
   else m.card_ts = await postInThread(m.channel_id, m.thread_ts, text, ctx, blocks);
+}
+
+// ---- status footer: on the card, or on the upload ack until the card exists ---------------
+
+const ackBlocks = (text: string): KnownBlock[] => [
+  { type: "section", text: { type: "mrkdwn", text } },
+];
+
+function sendStatus(ctx: Ctx, m: Meeting): Promise<void> {
+  const s = getStatus(m.id);
+  if (!s || !takeSend(s, Date.now())) return Promise.resolve();
+  s.inflight = pushStatus(ctx, m, s);
+  return s.inflight;
+}
+
+async function pushStatus(ctx: Ctx, m: Meeting, s: Status): Promise<void> {
+  try {
+    if (m.card_ts) await refreshCard(ctx, m.id);
+    else if (s.ack)
+      await updateMessage(m.channel_id, s.ack.ts, s.ack.text, ctx, [
+        ...ackBlocks(s.ack.text),
+        statusBlock(s, Date.now()),
+      ]);
+  } catch (e) {
+    ctx.log.warn("status update failed", { meetingId: m.id, error: errMsg(e) });
+  }
+}
+
+/** Sets the footer stage; throttled, never throws. */
+export function setStatus(ctx: Ctx, m: Meeting, stage: string, ack?: Status["ack"]) {
+  beginStage(m.id, stage, Date.now(), ack);
+  return sendStatus(ctx, m);
+}
+
+/** Runs a long await with the footer's elapsed counter ticking. */
+export async function withStatus<T>(
+  ctx: Ctx,
+  m: Meeting,
+  stage: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  await setStatus(ctx, m, stage);
+  const t = setInterval(() => void sendStatus(ctx, m), TICK_MS);
+  try {
+    return await fn();
+  } finally {
+    clearInterval(t);
+  }
+}
+
+/** Drops the footer. Restores the ack itself; returns true if the card showed it (caller refreshes). */
+export async function clearStatus(ctx: Ctx, m: Meeting): Promise<boolean> {
+  const s = getStatus(m.id);
+  endStatus(m.id);
+  if (!s?.sentAt) return false;
+  await s.inflight; // a late tick must not land after the final render
+  if (m.card_ts) return true;
+  if (s.ack)
+    await updateMessage(m.channel_id, s.ack.ts, s.ack.text, ctx, ackBlocks(s.ack.text)).catch((e) =>
+      ctx.log.warn("status clear failed", { meetingId: m.id, error: errMsg(e) }),
+    );
+  return false;
 }
 
 // ---- upload and drafting (§8) -----------------------------------------------------------
@@ -115,18 +187,21 @@ export async function handleUpload(ctx: Ctx, ev: UploadEvent): Promise<void> {
     ev.files.length > 1
       ? " Only the first supported file is used; upload one transcript per message."
       : "";
-  await reply(ctx, thread, `Received *${file.name ?? file.id}*. Drafting minutes…${extra}`);
-  void runDraft(ctx, m);
+  const text = `Received *${file.name ?? file.id}*. Drafting minutes…${extra}`;
+  const ts = await reply(ctx, thread, text);
+  void runDraft(ctx, m, { ts, text });
 }
 
 /** RECEIVED/DRAFT_FAILED → EXTRACTING → DRAFTING → DRAFT (§2). */
-async function runDraft(ctx: Ctx, m: Meeting): Promise<void> {
+async function runDraft(ctx: Ctx, m: Meeting, ack?: Status["ack"]): Promise<void> {
   if (!store.transition(m, ["RECEIVED", "DRAFT_FAILED"], "EXTRACTING")) return;
   const reject = async (message: string) => {
     store.transition(m, ["EXTRACTING"], "REJECTED", message);
+    await clearStatus(ctx, m);
     await refreshCard(ctx, m.id);
   };
   try {
+    await setStatus(ctx, m, "Reading file", ack);
     // Always files.info first: event file objects may be partial.
     const info = await fileInfo(m.file_id, ctx);
     const name = info.name ?? m.file_name ?? m.file_id;
@@ -139,26 +214,30 @@ async function runDraft(ctx: Ctx, m: Meeting): Promise<void> {
     if (isTooShort(text)) return reject(`*${name}* has too little text to draft minutes from.`);
 
     store.transition(m, ["EXTRACTING"], "DRAFTING");
-    const { draft, narrative } = normaliseDraft(await draftMinutes(ctx.cfg, name, text));
+    const { draft, narrative } = normaliseDraft(
+      await withStatus(ctx, m, "Drafting minutes (LLM)", () => draftMinutes(ctx.cfg, name, text)),
+    );
     if (m.state !== "DRAFTING") return;
     m.draft = draft;
     m.draft_version = 1;
 
-    // Reuse a canvas from an earlier failed attempt so a retry never creates a second one.
-    if (!m.canvas_id) {
-      m.canvas_id = await createCanvas(
-        draft.meta.title ?? UNTITLED,
-        renderNarrative(narrative),
-        ctx,
-      );
-    }
-    const url = (await fileInfo(m.canvas_id, ctx, true)).permalink;
+    const { canvasId, url } = await withStatus(ctx, m, "Creating canvas", async () => {
+      // Reuse a canvas from an earlier failed attempt so a retry never creates a second one.
+      const canvasId =
+        m.canvas_id ??
+        (await createCanvas(draft.meta.title ?? UNTITLED, renderNarrative(narrative), ctx));
+      m.canvas_id = canvasId;
+      return { canvasId, url: (await fileInfo(canvasId, ctx, true)).permalink };
+    });
     if (!url) throw new Error("canvas has no permalink");
     m.canvas_url = url;
     // The baseline for Show changes is what the canvas returns, not what was sent.
-    m.ai_canvas_text = canvasToText((await readCanvas(m.canvas_id, ctx)).raw);
+    m.ai_canvas_text = canvasToText(
+      (await withStatus(ctx, m, "Creating canvas", () => readCanvas(canvasId, ctx))).raw,
+    );
 
     if (!store.transition(m, ["DRAFTING"], "DRAFT")) return;
+    await clearStatus(ctx, m);
     await reply(
       ctx,
       m,
@@ -168,7 +247,11 @@ async function runDraft(ctx: Ctx, m: Meeting): Promise<void> {
   } catch (e) {
     ctx.log.error("drafting failed", { meetingId: m.id, error: errMsg(e) });
     store.transition(m, ["EXTRACTING", "DRAFTING"], "DRAFT_FAILED", errMsg(e));
+    await clearStatus(ctx, m);
     await refreshCard(ctx, m.id).catch(() => undefined);
+  } finally {
+    // Early returns (state changed underneath): drop any footer still showing.
+    if (await clearStatus(ctx, m)) await refreshCard(ctx, m.id).catch(() => undefined);
   }
 }
 
@@ -201,8 +284,10 @@ export async function handleThreadReply(ctx: Ctx, ev: ReplyEvent): Promise<void>
     const { draft, canvas_id: canvasId } = row;
     if (!draft || !canvasId) throw new Error("draft or canvas missing");
     const base = row.draft_version;
-    const narrative = narrativeOf((await readCanvas(canvasId, ctx)).raw);
-    const edit = await planEdit(ctx.cfg, draft, narrative, ev.text);
+    const { narrative, edit } = await withStatus(ctx, row, "Editing", async () => {
+      const narrative = narrativeOf((await readCanvas(canvasId, ctx)).raw);
+      return { narrative, edit: await planEdit(ctx.cfg, draft, narrative, ev.text) };
+    });
     const sectionHashes: Partial<Record<NarrativeSection, string>> = {};
     for (const op of edit.ops)
       if (op.type === "section.replace")
@@ -222,12 +307,14 @@ export async function handleThreadReply(ctx: Ctx, ev: ReplyEvent): Promise<void>
       renderPreview(row.id, base, draft, edit, narrative),
     );
     store.setPendingEdit(row, edit.ops.length ? pending : null, edit.ops.length ? ts : null);
+    await clearStatus(ctx, row);
     await refreshCard(ctx, row.id);
   } catch (e) {
     ctx.log.error("edit failed", { meetingId: row.id, error: errMsg(e) });
     await reply(ctx, row, `Could not process that edit: ${errMsg(e)}`);
   } finally {
     store.releaseEdit(row);
+    if (await clearStatus(ctx, row)) await refreshCard(ctx, row.id).catch(() => undefined);
   }
 }
 

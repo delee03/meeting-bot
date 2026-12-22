@@ -4,7 +4,7 @@ import type { Delivery, DeliveryKind, Item, Meeting, Step, StepName } from "./st
 import { recipientIds, type DraftAction } from "./draft.ts";
 import { HEADINGS, UNTITLED, renderActions, renderDetails } from "./canvas.ts";
 import { esc, type Outcome } from "./card.ts";
-import { refreshCard } from "./handlers.ts";
+import { clearStatus, refreshCard, setStatus, withStatus } from "./handlers.ts";
 import {
   createList,
   createListItem,
@@ -126,8 +126,17 @@ async function deliver(
   text: (userId: string) => string,
   ready = (_u: string) => true,
 ) {
-  for (const d of m.deliveries) {
-    if (d.kind !== kind || d.status === "sent" || !ready(d.user_id)) continue;
+  const todo = m.deliveries.filter(
+    (d) => d.kind === kind && d.status !== "sent" && ready(d.user_id),
+  );
+  for (const [i, d] of todo.entries()) {
+    await setStatus(
+      ctx,
+      m,
+      kind === "recipient"
+        ? `Publishing: sending DMs ${i + 1}/${todo.length}`
+        : "Publishing: sending assignee DMs",
+    );
     try {
       maybeFail(ctx, kind === "recipient" ? "dm" : "assignee", d.user_id);
       await sendDm(d.user_id, text(d.user_id), ctx);
@@ -145,9 +154,10 @@ export async function runPublish(ctx: Ctx, m: Meeting): Promise<void> {
   if (running.has(m.id)) return;
   running.add(m.id);
   try {
-    await publishOnce(ctx, m);
+    await withStatus(ctx, m, "Publishing: locking canvas", () => publishOnce(ctx, m));
   } finally {
     running.delete(m.id);
+    if (await clearStatus(ctx, m)) await refreshCard(ctx, m.id).catch(() => undefined);
   }
 }
 
@@ -189,6 +199,7 @@ async function publishOnce(ctx: Ctx, row: Meeting): Promise<void> {
   const written =
     locked &&
     (await runStep(ctx, row, "canvas_write", async () => {
+      await setStatus(ctx, row, "Publishing: writing canvas");
       maybeFail(ctx, "canvas_write");
       const live = await readCanvas(canvasId, ctx);
       await upsertSection(
@@ -219,6 +230,7 @@ async function publishOnce(ctx: Ctx, row: Meeting): Promise<void> {
       draft.actions.length > 0 &&
       (await runStep(ctx, row, "list", async () => {
         if (row.list_id) return;
+        await setStatus(ctx, row, "Publishing: creating List");
         maybeFail(ctx, "list");
         const name = [title, draft.meta.date].filter(Boolean).join(" · ");
         const { listId, response } = await createList(name, `Minutes: ${link}`, listColumns(), ctx);
@@ -233,9 +245,11 @@ async function publishOnce(ctx: Ctx, row: Meeting): Promise<void> {
       }));
     const listId = row.list_id;
     if (listed && listId) {
-      for (const it of row.items) {
+      const pendingItems = row.items.filter((i) => i.status !== "created");
+      for (const [k, it] of pendingItems.entries()) {
         const a = draft.actions.find((x) => x.key === it.action_key);
-        if (it.status === "created" || !a) continue;
+        if (!a) continue;
+        await setStatus(ctx, row, `Publishing: creating items ${k + 1}/${pendingItems.length}`);
         const ref = `M${id}-${a.key}`;
         try {
           maybeFail(ctx, "item", a.key);
@@ -272,6 +286,7 @@ async function publishOnce(ctx: Ctx, row: Meeting): Promise<void> {
   const o = deriveOutcome(row);
   transition(row, ["PUBLISHING"], o.state);
   ctx.log.info("publish run", { meetingId: id, ...o });
+  await clearStatus(ctx, row);
   await refreshCard(ctx, id).catch((e) => ctx.log.warn("card refresh failed", errMsg(e)));
 }
 
