@@ -1,0 +1,4 @@
+# pnpm 11 fails the install unless every dependency with a build script is explicitly
+# allowed (true) or denied (false). esbuild (via vite/vitest) is the only one.
+allowBuilds:
+  esbuild: true

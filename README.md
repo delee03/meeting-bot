@@ -40,7 +40,7 @@ Send the `unverified:` lines from an e2e run along with the results.
 ## Requirements
 
 - Node 22.18+ (runs `.ts` directly with Node's type stripping, no build step)
-- pnpm 12 (`corepack enable`)
+- pnpm 11 (`corepack enable`)
 - A Slack workspace with Canvases and Lists (the demo workspace on a free trial)
 - A LiteLLM endpoint with an alias for Sonnet 5.5
 
