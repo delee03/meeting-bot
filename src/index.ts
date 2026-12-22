@@ -1,31 +1,7 @@
-import { App, LogLevel } from "@slack/bolt";
+import { App, LogLevel, type BlockAction } from "@slack/bolt";
 import { errMsg, loadConfig, type Ctx } from "./config.ts";
 import { handleAction, handleThreadReply, handleUpload } from "./handlers.ts";
 import { createSlackClient } from "./slack-api.ts";
-
-interface ImMessage {
-  channel?: string;
-  channel_type?: string;
-  user?: string;
-  bot_id?: string;
-  subtype?: string;
-  ts?: string;
-  thread_ts?: string;
-  text?: string;
-  files?: { id: string; name?: string; filetype?: string }[];
-}
-
-interface BlockActionBody {
-  user: { id: string };
-  trigger_id?: string;
-  message?: { ts: string };
-  container?: { message_ts?: string };
-}
-
-interface ActionElement {
-  action_id: string;
-  value?: string;
-}
 
 async function main() {
   const cfg = loadConfig();
@@ -42,9 +18,11 @@ async function main() {
 
   // message.im covers uploads and thread replies (§9). Bolt acks events itself; work runs un-awaited.
   app.event("message", async ({ event, context }) => {
-    const m = event as unknown as ImMessage;
-    if (m.channel_type !== "im" || m.bot_id || !m.user || !m.channel || !m.ts) return;
-    if (m.subtype && m.subtype !== "file_share") return; // edits, deletions, joins
+    // Skip edits, deletions, joins; narrows the union to GenericMessageEvent | FileShareMessageEvent.
+    if (event.subtype !== undefined && event.subtype !== "file_share") return;
+    const m = event;
+    const fromBot = "bot_id" in m && Boolean(m.bot_id);
+    if (m.channel_type !== "im" || fromBot || !m.user || !m.channel || !m.ts) return;
     const job =
       m.thread_ts && m.thread_ts !== m.ts
         ? handleThreadReply(ctx, {
@@ -60,23 +38,26 @@ async function main() {
               channel: m.channel,
               user: m.user,
               ts: m.ts,
-              files: m.files,
+              files: m.files.map((f) => ({
+                id: f.id,
+                name: f.name ?? undefined,
+                filetype: f.filetype ?? undefined,
+              })),
               retryNum: context.retryNum,
             })
           : Promise.resolve();
     void job.catch((e) => log.error("message handler failed", errMsg(e)));
   });
 
-  app.action(/^wf02:/, async ({ ack, body, action }) => {
+  app.action<BlockAction>(/^wf02:/, async ({ ack, body, action }) => {
     await ack();
-    const b = body as unknown as BlockActionBody;
-    const a = action as unknown as ActionElement;
+    const containerTs: unknown = body.container.message_ts;
     void handleAction(ctx, {
-      actionId: a.action_id,
-      userId: b.user.id,
-      value: a.value,
-      triggerId: b.trigger_id,
-      messageTs: b.message?.ts ?? b.container?.message_ts,
+      actionId: action.action_id,
+      userId: body.user.id,
+      value: action.type === "button" ? action.value : undefined,
+      triggerId: body.trigger_id,
+      messageTs: body.message?.ts ?? (typeof containerTs === "string" ? containerTs : undefined),
     }).catch((e) => log.error("action handler failed", errMsg(e)));
   });
 
