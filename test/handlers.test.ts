@@ -6,14 +6,14 @@ import type { Ctx } from "../src/config.ts";
 import type { PendingEdit } from "../src/edit.ts";
 import { narrativeOf } from "../src/canvas.ts";
 import { sectionHash } from "../src/edit.ts";
-import { makeDraft } from "./helpers.ts";
+import { makeDraft, must } from "./helpers.ts";
 
 const CANVAS = "## Summary\n\nhello\n\n## Decisions\n\n- d\n\n## Open issues\n\nNone\n";
 
 // Fake Slack client: records method names, answers with minimal responses.
 let calls: string[] = [];
 let failCanvasEdit = false;
-let listResponse: Record<string, unknown> = {};
+let listResponse: { list_metadata?: unknown } = {};
 let n = 100;
 
 const answer = (name: string): unknown => {
@@ -43,16 +43,19 @@ const fake = (path: string[]): unknown =>
   });
 
 const quiet = { info() {}, warn() {}, error() {} };
+// Test double: a Proxy stands in for WebClient and cfg holds only what the handlers read.
 const ctx = { cfg: { FAULT_INJECT: "" }, client: fake(["client"]), log: quiet } as unknown as Ctx;
 
 const inDraft = (fileId: string) => {
-  const m = store.createMeeting({
-    file_id: fileId,
-    file_name: "a.txt",
-    uploader_id: "U1",
-    channel_id: "D1",
-    thread_ts: `1.${fileId}`,
-  })!;
+  const m = must(
+    store.createMeeting({
+      file_id: fileId,
+      file_name: "a.txt",
+      uploader_id: "U1",
+      channel_id: "D1",
+      thread_ts: `1.${fileId}`,
+    }),
+  );
   Object.assign(m, {
     state: "DRAFT",
     draft: makeDraft(),
@@ -113,7 +116,7 @@ describe("edit lock (S1)", () => {
     store.setPendingEdit(m, pending([{ type: "action.delete", key: "A2" }]), "7");
     await click(m, "apply", "7");
     expect(m.draft_version).toBe(2);
-    expect(m.draft!.actions.map((a) => a.key)).toEqual(["A1"]);
+    expect(must(m.draft).actions.map((a) => a.key)).toEqual(["A1"]);
     expect(m.edit_busy).toBe(false);
   });
 });
@@ -124,14 +127,14 @@ describe("Apply when the canvas write fails (S2)", () => {
     const p = pending([
       { type: "action.delete", key: "A2" },
       { type: "section.replace", section: "summary", markdown: "new" },
-    ] as PendingEdit["ops"]);
+    ]);
     // Hash of the canvas summary the fake download returns, so Apply reaches the write.
     p.sectionHashes = { summary: sectionHash(narrativeOf(CANVAS).summary) };
     store.setPendingEdit(m, p, "7");
     failCanvasEdit = true;
     await click(m, "apply", "7");
     expect(m.draft_version).toBe(1);
-    expect(m.draft!.actions.map((a) => a.key)).toEqual(["A1", "A2"]);
+    expect(must(m.draft).actions.map((a) => a.key)).toEqual(["A1", "A2"]);
     expect(m.pending_edit).toBeNull();
     expect(m.pending_edit_ts).toBeNull();
     expect(m.edit_busy).toBe(false);
@@ -141,10 +144,10 @@ describe("Apply when the canvas write fails (S2)", () => {
 describe("List create without list_metadata (S3)", () => {
   it("keeps the list ID and does not create a second List on Retry", async () => {
     const m = inDraft("E");
-    m.draft!.actions = [
+    must(m.draft).actions = [
       { key: "A1", title: "x", ownerHint: null, ownerId: "U2", due: "2026-12-24", dueHint: null },
     ];
-    m.draft!.extraRecipients = ["U2"];
+    must(m.draft).extraRecipients = ["U2"];
     store.confirmMeeting(m, 1, "U1");
     await runPublish(ctx, m);
     expect(m.list_id === null).toBe(false);
@@ -154,15 +157,15 @@ describe("List create without list_metadata (S3)", () => {
 
   it("marks an item created when the response has no item id", async () => {
     const m = inDraft("F");
-    m.draft!.actions = [
+    must(m.draft).actions = [
       { key: "A1", title: "x", ownerHint: null, ownerId: "U2", due: "2026-12-24", dueHint: null },
     ];
-    m.draft!.extraRecipients = ["U2"];
+    must(m.draft).extraRecipients = ["U2"];
     listResponse = { list_metadata: { schema: [] } };
     store.confirmMeeting(m, 1, "U1");
     await runPublish(ctx, m);
-    expect(m.items[0]!.status).toBe("created");
-    expect(m.items[0]!.item_id).toBeNull();
+    expect(must(m.items[0]).status).toBe("created");
+    expect(must(m.items[0]).item_id).toBeNull();
     expect(calls.filter((c) => c === "slackLists.items.create")).toHaveLength(1);
   });
 });

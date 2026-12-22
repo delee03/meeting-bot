@@ -1,23 +1,34 @@
 import { describe, expect, it } from "vitest";
 import { changesModal, esc, parseAid, renderCard, renderPreview, truncate } from "../src/card.ts";
 import { shouldFail } from "../src/config.ts";
+import * as store from "../src/store.ts";
 import type { Meeting } from "../src/store.ts";
 import { decodeText, detectType, isTooShort } from "../src/extract.ts";
-import { makeDraft } from "./helpers.ts";
+import { makeDraft, must } from "./helpers.ts";
 
 const n = (k: number) => Array.from({ length: k }, (_, i) => i);
 
-const row = (draft = makeDraft(), over: Partial<Meeting> = {}) =>
-  ({
+const row = (draft = makeDraft(), over: Partial<Meeting> = {}): Meeting => {
+  store.resetStore();
+  const m = must(
+    store.createMeeting({
+      file_id: "F1",
+      file_name: "notes.txt",
+      uploader_id: "U1",
+      channel_id: "D1",
+      thread_ts: "1.0",
+    }),
+  );
+  return {
+    ...m,
     id: 7,
     state: "DRAFT",
     draft,
     draft_version: 3,
-    file_name: "notes.txt",
     canvas_url: "https://x.slack.com/docs/F1",
-    pending_edit: null,
     ...over,
-  }) as Meeting;
+  };
+};
 
 const actionIds = (blocks: unknown) =>
   [...JSON.stringify(blocks).matchAll(/"action_id":"([^"]+)"/g)].map((m) => m[1]);
@@ -82,7 +93,7 @@ describe("renderCard", () => {
 
   it("escapes user text so it cannot mention or link", () => {
     const d = makeDraft();
-    d.actions[0]!.title = "<!channel> ping";
+    must(d.actions[0]).title = "<!channel> ping";
     expect(JSON.stringify(renderCard(row(d)))).toContain("&lt;!channel&gt; ping");
   });
   it("esc escapes only & < > (DM text)", () => {

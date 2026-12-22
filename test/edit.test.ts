@@ -8,7 +8,7 @@ import {
   validateOps,
   type RawOp,
 } from "../src/edit.ts";
-import { makeDraft } from "./helpers.ts";
+import { makeDraft, must } from "./helpers.ts";
 
 const raw = (o: Partial<RawOp> & Pick<RawOp, "type">): RawOp => ({
   key: null,
@@ -89,10 +89,10 @@ describe("applyOps", () => {
 
   it("recipient.remove also unmaps people", () => {
     const d = makeDraft({ extraRecipients: ["U2"] });
-    d.people[0]!.userId = "U2";
+    must(d.people[0]).userId = "U2";
     const { draft } = applyOps(d, [{ type: "recipient.remove", userId: "U2" }]);
     expect(draft.extraRecipients).toEqual([]);
-    expect(draft.people[0]!.userId).toBeNull();
+    expect(must(draft.people[0]).userId).toBeNull();
   });
 
   it("describes ops for the preview", () => {

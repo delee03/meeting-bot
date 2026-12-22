@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import * as store from "../src/store.ts";
-import { makeDraft } from "./helpers.ts";
+import { makeDraft, must } from "./helpers.ts";
 
 const upload = (fileId = "F1") =>
   store.createMeeting({
@@ -12,7 +12,7 @@ const upload = (fileId = "F1") =>
   });
 
 const inDraft = () => {
-  const m = upload()!;
+  const m = must(upload());
   m.state = "DRAFT";
   m.draft = makeDraft();
   m.draft_version = 1;
@@ -23,15 +23,15 @@ beforeEach(() => store.resetStore());
 
 describe("store", () => {
   it("dedupes by file ID and finds meetings", () => {
-    const m = upload()!;
+    const m = must(upload());
     expect(upload()).toBeNull();
     expect(store.getByFileId("F1")).toBe(m);
     expect(store.getByThread("D1", "1.0")).toBe(m);
-    expect(upload("F2")!.id).toBe(m.id + 1);
+    expect(must(upload("F2")).id).toBe(m.id + 1);
   });
 
   it("guards transitions on the current state", () => {
-    const m = upload()!;
+    const m = must(upload());
     expect(store.transition(m, ["DRAFT"], "CANCELLED")).toBe(false);
     expect(store.transition(m, ["RECEIVED"], "EXTRACTING")).toBe(true);
     expect(m.state).toBe("EXTRACTING");

@@ -38,3 +38,9 @@ export function makeDraft(over: Partial<Draft> = {}): Draft {
     ...over,
   };
 }
+
+/** Non-null value or a failing test, instead of `!`. */
+export function must<T>(v: T | null | undefined): T {
+  if (v === null || v === undefined) throw new Error("expected a value");
+  return v;
+}

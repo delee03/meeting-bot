@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isIsoDate, mapPerson, normaliseDraft, recipientIds, unmappedNames } from "../src/draft.ts";
 import type { MinutesDraftOut } from "../src/llm.ts";
-import { makeDraft } from "./helpers.ts";
+import { makeDraft, must } from "./helpers.ts";
 
 const out: MinutesDraftOut = {
   title: "  Họp   sprint ",
@@ -33,9 +33,9 @@ describe("normaliseDraft", () => {
 
   it("keys actions, drops empty ones and keeps raw due phrases", () => {
     expect(draft.actions.map((a) => a.key)).toEqual(["A1", "A2"]);
-    expect(draft.actions[0]!.due).toBeNull();
-    expect(draft.actions[0]!.dueHint).toBe("thứ 6");
-    expect(draft.actions[1]!.due).toBe("2026-12-28");
+    expect(must(draft.actions[0]).due).toBeNull();
+    expect(must(draft.actions[0]).dueHint).toBe("thứ 6");
+    expect(must(draft.actions[1]).due).toBe("2026-12-28");
     expect(draft.nextActionSeq).toBe(3);
   });
 
@@ -58,17 +58,17 @@ describe("normaliseDraft", () => {
 describe("mapPerson", () => {
   it("fills empty owners whose hint matches the name", () => {
     const d = mapPerson(makeDraft(), "P2", "U2");
-    expect(d.people[1]!.userId).toBe("U2");
-    expect(d.actions[0]!.ownerId).toBe("U2");
-    expect(d.actions[1]!.ownerId).toBeNull();
+    expect(must(d.people[1]).userId).toBe("U2");
+    expect(must(d.actions[0]).ownerId).toBe("U2");
+    expect(must(d.actions[1]).ownerId).toBeNull();
     expect(recipientIds(d)).toEqual(["U2"]);
     expect(unmappedNames(d)).toEqual(["Minh Tran"]);
   });
 
   it("does not overwrite an owner that was already picked", () => {
     const base = makeDraft();
-    base.actions[0]!.ownerId = "U9";
-    expect(mapPerson(base, "P2", "U2").actions[0]!.ownerId).toBe("U9");
+    must(base.actions[0]).ownerId = "U9";
+    expect(must(mapPerson(base, "P2", "U2").actions[0]).ownerId).toBe("U9");
   });
 });
 
