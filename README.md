@@ -69,8 +69,16 @@ process started.
 Draft a local file without Slack (needs only the `LITELLM_*` and `LLM_MODEL` variables):
 
 ```bash
-pnpm draft fixtures/sample-meeting-transcript.txt
+pnpm draft fixtures/sample-meeting-transcript.txt      # English input
+pnpm draft fixtures/sample-meeting-transcript-vi.txt   # Vietnamese input, same meeting
 ```
+
+## Language
+
+Transcripts may be English or Vietnamese. Everything the bot generates is Vietnamese: the minutes
+text (an English transcript is translated; names, numbers, dates and product terms stay as
+written), canvas headings, List columns and Status options. Bot interface text (card buttons,
+hints, warnings, errors, DM wrapper text) is English.
 
 ## Verify
 
@@ -116,8 +124,8 @@ If canvas read-back does not return usable text, stop and re-plan (no modal fall
 Users: U1 uploader, U2 and U3 recipients, U4 not involved, all non-admin. Full script in the run
 directory's `plan.md` §13. Short form:
 
-1. U1 uploads `fixtures/sample-meeting-transcript.txt` in the bot DM. Ack, canvas link and card
-   appear in the thread.
+1. U1 uploads `fixtures/sample-meeting-transcript.txt` (English) in the bot DM. Ack, canvas link and
+   card appear in the thread; the minutes are in Vietnamese.
 2. Check the card: title, date 2026-12-21, host Minh Tran, actions for Hoa, Lan, Duc and the
    ownerless "notify support". Confirm is missing because actions lack owners.
 3. The card is read-only: actions list with ":warning: owner missing / due date missing", recipients
@@ -134,7 +142,8 @@ directory's `plan.md` §13. Short form:
    states; click Retry → only the failed parts are redone (each injected fault fires once).
    `FAULT_INJECT=lock` → _Not published_, nothing sent, canvas still editable; Retry publishes.
 8. Upload again and Cancel → canvas deleted, no List.
-9. Upload `fixtures/vi-notes.docx` → Vietnamese headings and card, blank metadata. Upload
+9. Upload `fixtures/sample-meeting-transcript-vi.txt` → same actions and names as step 1. Upload
+   `fixtures/vi-notes.docx` → blank metadata. Upload
    `fixtures/low-quality.txt` → "Source quality low" warning.
 
 ## Layout
