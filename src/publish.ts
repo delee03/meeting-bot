@@ -8,6 +8,7 @@ import { refreshCard } from "./handlers.ts";
 import {
   createList,
   createListItem,
+  listColumnIds,
   fileInfo,
   listField,
   lockCanvas,
@@ -239,18 +240,20 @@ async function publishOnce(ctx: Ctx, row: Meeting): Promise<void> {
         if (row.list_id) return;
         maybeFail(ctx, "list");
         const name = [title, draft.meta.date].filter(Boolean).join(" · ");
-        const { listId, columnIds } = await createList(
+        const { listId, response } = await createList(
           name,
           `Minutes: ${link}`,
           listColumns(lang),
           ctx,
         );
+        // Stored before any parsing, so a response-shape surprise cannot create a second List.
+        row.list_id = listId;
+        row.list_columns = listColumnIds(response);
         // Lists are files, so the permalink comes from files.info (unverified).
-        const listUrl = await fileInfo(listId, ctx, true).then(
+        row.list_url = await fileInfo(listId, ctx, true).then(
           (f) => f.permalink,
           () => null,
         );
-        Object.assign(row, { list_id: listId, list_url: listUrl, list_columns: columnIds });
       }));
     if (listed) {
       const listId = row.list_id!;

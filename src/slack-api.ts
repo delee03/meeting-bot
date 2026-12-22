@@ -262,13 +262,13 @@ export interface ListColumn {
   options?: { choices: { value: string; label: string; color: string }[] };
 }
 
-/** Returns the list ID and a column key → column ID map. */
+/** Returns the list ID and the raw response; read the columns with `listColumnIds`. */
 export async function createList(
   name: string,
   description: string,
   columns: ListColumn[],
   deps: SlackDeps,
-): Promise<{ listId: string; columnIds: Record<string, string> }> {
+): Promise<{ listId: string; response: Record<string, unknown> }> {
   const r = await callLogged(
     "slackLists.create",
     { name, description_blocks: [richText(description)], schema: columns },
@@ -276,10 +276,15 @@ export async function createList(
   );
   const listId = r.list_id;
   if (typeof listId !== "string") throw new Error("unexpected response: missing list_id");
+  return { listId, response: r };
+}
+
+/** Column key → column ID from a slackLists.create response. Throws if the shape differs. */
+export function listColumnIds(r: Record<string, unknown>): Record<string, string> {
   const schema = (r.list_metadata as { schema: { id: string; key: string }[] }).schema;
   const columnIds: Record<string, string> = {};
   for (const c of schema) columnIds[c.key] = c.id;
-  return { listId, columnIds };
+  return columnIds;
 }
 
 export type FieldValue =
@@ -308,13 +313,13 @@ export async function createListItem(
   listId: string,
   fields: Record<string, unknown>[],
   deps: SlackDeps,
-): Promise<string> {
+): Promise<string | null> {
   const r = await callLogged(
     "slackLists.items.create",
     { list_id: listId, initial_fields: fields },
     deps,
   );
-  const id = (r.item as { id: string } | undefined)?.id;
-  if (typeof id !== "string") throw new Error("unexpected response: missing item id");
-  return id;
+  // The item exists once the call returned ok; a missing id must not cause a second create.
+  const id = (r.item as { id?: unknown } | undefined)?.id;
+  return typeof id === "string" ? id : null;
 }
