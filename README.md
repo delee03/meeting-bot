@@ -40,8 +40,9 @@ pnpm start          # Socket Mode, no public URL needed
 pnpm dev            # same, restarts on file changes
 ```
 
-State is in SQLite at `DB_PATH` (default `./data/wf02.db`). On startup, meetings stuck in
-`PUBLISHING` resume and interrupted drafts become `DRAFT_FAILED` (Retry button on the card).
+State is in memory only. A restart loses every meeting: drafts and publishes in progress are
+not resumed, their cards stop responding, and file-ID dedupe only covers uploads since the
+process started.
 
 Draft a local file without Slack (needs only the `LITELLM_*` and `LLM_MODEL` variables):
 
@@ -104,20 +105,19 @@ directory's `plan.md` §13. Short form:
    Apply. Reply `Assign the load test to Thanh` → listed as not applied → Discard.
 6. Click Confirm & publish twice. One publish: canvas locked with Details and Actions, DMs to U1–U3,
    one List with the actions, assignee DMs. Card: _Published and actions assigned_.
-7. Fault tests: restart with `FAULT_INJECT=dm:U3,item:A2` and publish a fresh upload → incomplete
-   states; restart without it and click Retry → only the failed parts are redone.
-   `FAULT_INJECT=lock` → _Not published_, nothing sent, canvas still editable.
-8. Kill the process during publish and restart → the pipeline resumes without duplicates.
-9. Upload again and Cancel → canvas deleted, no List.
-10. Upload `fixtures/vi-notes.docx` → Vietnamese headings and card, blank metadata. Upload
-    `fixtures/low-quality.txt` → "Source quality low" warning.
+7. Fault tests: start with `FAULT_INJECT=dm:U3,item:A2` and publish a fresh upload → incomplete
+   states; click Retry → only the failed parts are redone (each injected fault fires once).
+   `FAULT_INJECT=lock` → _Not published_, nothing sent, canvas still editable; Retry publishes.
+8. Upload again and Cancel → canvas deleted, no List.
+9. Upload `fixtures/vi-notes.docx` → Vietnamese headings and card, blank metadata. Upload
+   `fixtures/low-quality.txt` → "Source quality low" warning.
 
 ## Layout
 
 ```
-src/index.ts       Bolt app (Socket Mode), event/action wiring, startup resume
+src/index.ts       Bolt app (Socket Mode), event/action wiring
 src/config.ts      env parsing (zod), Ctx, FAULT_INJECT
-src/db.ts          SQLite open + queries; guarded state transitions (schema in src/schema.sql)
+src/store.ts       in-memory meetings (Map), file-ID dedupe, guarded state transitions
 src/slack-api.ts   every Slack Web API call: messages, DMs, files, canvases, Lists
 src/llm.ts         LiteLLM via ai-sdk: draft schema, prompt, structured-output call
 src/extract.ts     file type detection, txt/md/docx text extraction
