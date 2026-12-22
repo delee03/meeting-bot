@@ -167,7 +167,7 @@ async function runDraft(ctx: Ctx, m: Meeting): Promise<void> {
         ctx,
       );
     }
-    const url = (await fileInfo(m.canvas_id, ctx)).permalink;
+    const url = (await fileInfo(m.canvas_id, ctx, true)).permalink;
     if (!url) throw new Error("canvas has no permalink");
     m.canvas_url = url;
     // The baseline for Show changes is what the canvas returns, not what was sent.

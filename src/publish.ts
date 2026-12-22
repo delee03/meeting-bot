@@ -222,7 +222,7 @@ async function publishOnce(ctx: Ctx, row: Meeting): Promise<void> {
     }));
 
   if (written) {
-    const info = await fileInfo(canvasId, ctx).catch(() => null);
+    const info = await fileInfo(canvasId, ctx, true).catch(() => null);
     const title = info?.title ?? draft.meta.title ?? "Meeting minutes";
     const link = info?.permalink ?? row.canvas_url ?? "";
     await deliver(
@@ -246,7 +246,7 @@ async function publishOnce(ctx: Ctx, row: Meeting): Promise<void> {
           ctx,
         );
         // Lists are files, so the permalink comes from files.info (unverified).
-        const listUrl = await fileInfo(listId, ctx).then(
+        const listUrl = await fileInfo(listId, ctx, true).then(
           (f) => f.permalink,
           () => null,
         );
