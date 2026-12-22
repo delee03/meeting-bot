@@ -146,6 +146,25 @@ directory's `plan.md` §13. Short form:
    `fixtures/vi-notes.docx` → blank metadata. Upload
    `fixtures/low-quality.txt` → "Source quality low" warning.
 
+## Troubleshooting
+
+**Drafting fails with `Cannot connect to API: self-signed certificate`** (or
+`DEPTH_ZERO_SELF_SIGNED_CERT`, `unable to get local issuer certificate`): the LiteLLM HTTPS
+endpoint uses a certificate Node does not trust. Point Node at the CA that signed it:
+
+```bash
+NODE_EXTRA_CA_CERTS=/path/to/litellm-ca.pem pnpm start
+# or: export NODE_EXTRA_CA_CERTS=/path/to/litellm-ca.pem
+```
+
+Set it in the shell, not in `.env`: Node reads `NODE_EXTRA_CA_CERTS` at process start, before
+`--env-file` loads. The scripts already pass `--use-system-ca`, which only helps if the CA is
+trusted in the OS certificate store (keychain). Never disable verification
+(`NODE_TLS_REJECT_UNAUTHORIZED=0`).
+
+**Socket Mode logs `A pong wasn't received from the server`**: network or proxy flakiness on the
+WebSocket. The client reconnects automatically; no action needed unless it repeats constantly.
+
 ## Layout
 
 ```

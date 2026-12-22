@@ -9,16 +9,16 @@
   },
   "packageManager": "pnpm@11.25.0",
   "scripts": {
-    "start": "node --env-file-if-exists=.env src/index.ts",
-    "dev": "node --env-file-if-exists=.env --watch src/index.ts",
+    "start": "node --use-system-ca --env-file-if-exists=.env src/index.ts",
+    "dev": "node --use-system-ca --env-file-if-exists=.env --watch src/index.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",
-    "draft": "node --env-file-if-exists=.env scripts/draft-cli.ts",
-    "spike:canvas": "node --env-file-if-exists=.env scripts/spike-canvas.ts",
-    "spike:lists": "node --env-file-if-exists=.env scripts/spike-lists.ts"
+    "draft": "node --use-system-ca --env-file-if-exists=.env scripts/draft-cli.ts",
+    "spike:canvas": "node --use-system-ca --env-file-if-exists=.env scripts/spike-canvas.ts",
+    "spike:lists": "node --use-system-ca --env-file-if-exists=.env scripts/spike-lists.ts"
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "^1.0.0",
