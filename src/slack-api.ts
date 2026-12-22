@@ -108,6 +108,34 @@ export async function postEphemeral(
   await deps.client.chat.postEphemeral({ channel, user, thread_ts: threadTs, text });
 }
 
+/** Swallows `already_reacted`. */
+export async function addReaction(
+  channel: string,
+  timestamp: string,
+  name: string,
+  deps: SlackDeps,
+): Promise<void> {
+  try {
+    await deps.client.reactions.add({ channel, timestamp, name });
+  } catch (e) {
+    if (!(e instanceof Error && e.message.includes("already_reacted"))) throw e;
+  }
+}
+
+/** Swallows `no_reaction`. */
+export async function removeReaction(
+  channel: string,
+  timestamp: string,
+  name: string,
+  deps: SlackDeps,
+): Promise<void> {
+  try {
+    await deps.client.reactions.remove({ channel, timestamp, name });
+  } catch (e) {
+    if (!(e instanceof Error && e.message.includes("no_reaction"))) throw e;
+  }
+}
+
 export async function getPermalink(
   channel: string,
   ts: string,
