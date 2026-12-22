@@ -1,7 +1,7 @@
 import type { ContextBlock } from "@slack/types";
 
 // Progress footer (like Thor's progress manager): one trailing context block on the card, or on
-// the upload ack until the card exists. Pure state here; sending lives in handlers.ts.
+// the status-only first message until the card takes it over. Pure state here; sending lives in handlers.ts.
 
 export const MIN_GAP_MS = 2000;
 export const TICK_MS = 5000;
@@ -10,7 +10,8 @@ export interface Status {
   stage: string;
   startedAt: number;
   sentAt: number;
-  ack?: { ts: string; text: string };
+  /** The status-only first message; becomes the card. */
+  ackTs?: string;
   inflight?: Promise<void>;
 }
 
@@ -20,8 +21,8 @@ export const getStatus = (id: number) => statuses.get(id);
 export const endStatus = (id: number) => statuses.delete(id);
 
 /** Sets the stage; the elapsed clock starts with the first stage of a run. */
-export function beginStage(id: number, stage: string, now: number, ack?: Status["ack"]): Status {
-  const s = statuses.get(id) ?? { stage, startedAt: now, sentAt: 0, ack };
+export function beginStage(id: number, stage: string, now: number, ackTs?: string): Status {
+  const s = statuses.get(id) ?? { stage, startedAt: now, sentAt: 0, ackTs };
   s.stage = stage;
   statuses.set(id, s);
   return s;

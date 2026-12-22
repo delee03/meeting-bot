@@ -27,10 +27,10 @@ describe("status footer", () => {
     expect(takeSend(s, 10_000 + MIN_GAP_MS)).toBe(true);
   });
 
-  it("keeps the ack of the first stage and forgets everything on end", () => {
+  it("keeps the status message of the first stage and forgets everything on end", () => {
     endStatus(3);
-    beginStage(3, "Reading file", 0, { ts: "1.1", text: "Received" });
-    expect(beginStage(3, "Creating canvas", 5).ack).toEqual({ ts: "1.1", text: "Received" });
+    beginStage(3, "Reading file", 0, "1.1");
+    expect(beginStage(3, "Creating canvas", 5).ackTs).toBe("1.1");
     endStatus(3);
     expect(getStatus(3)).toBe(undefined);
   });

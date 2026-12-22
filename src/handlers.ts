@@ -1,4 +1,4 @@
-import type { KnownBlock, View } from "@slack/types";
+import type { View } from "@slack/types";
 import { errMsg, type Ctx } from "./config.ts";
 import * as store from "./store.ts";
 import type { Meeting } from "./store.ts";
@@ -91,11 +91,10 @@ export async function refreshCard(ctx: Ctx, id: number): Promise<void> {
   else m.card_ts = await postInThread(m.channel_id, m.thread_ts, text, ctx, blocks);
 }
 
-// ---- status footer: on the card, or on the upload ack until the card exists ---------------
+// ---- status footer: on the card, or alone on the first message until the card exists -----
 
-const ackBlocks = (text: string): KnownBlock[] => [
-  { type: "section", text: { type: "mrkdwn", text } },
-];
+/** Plain-text fallback for the status-only message. */
+const WORKING = "Working…";
 
 function sendStatus(ctx: Ctx, m: Meeting): Promise<void> {
   const s = getStatus(m.id);
@@ -107,19 +106,16 @@ function sendStatus(ctx: Ctx, m: Meeting): Promise<void> {
 async function pushStatus(ctx: Ctx, m: Meeting, s: Status): Promise<void> {
   try {
     if (m.card_ts) await refreshCard(ctx, m.id);
-    else if (s.ack)
-      await updateMessage(m.channel_id, s.ack.ts, s.ack.text, ctx, [
-        ...ackBlocks(s.ack.text),
-        statusBlock(s, Date.now()),
-      ]);
+    else if (s.ackTs)
+      await updateMessage(m.channel_id, s.ackTs, WORKING, ctx, [statusBlock(s, Date.now())]);
   } catch (e) {
     ctx.log.warn("status update failed", { meetingId: m.id, error: errMsg(e) });
   }
 }
 
 /** Sets the footer stage; throttled, never throws. */
-export function setStatus(ctx: Ctx, m: Meeting, stage: string, ack?: Status["ack"]) {
-  beginStage(m.id, stage, Date.now(), ack);
+export function setStatus(ctx: Ctx, m: Meeting, stage: string, ackTs?: string) {
+  beginStage(m.id, stage, Date.now(), ackTs);
   return sendStatus(ctx, m);
 }
 
@@ -139,18 +135,17 @@ export async function withStatus<T>(
   }
 }
 
-/** Drops the footer. Restores the ack itself; returns true if the card showed it (caller refreshes). */
+/**
+ * Drops the footer; the status-only message becomes the card. Returns true if a card message
+ * exists that may still show the footer (caller refreshes).
+ */
 export async function clearStatus(ctx: Ctx, m: Meeting): Promise<boolean> {
   const s = getStatus(m.id);
   endStatus(m.id);
-  if (!s?.sentAt) return false;
+  if (!s) return false;
   await s.inflight; // a late tick must not land after the final render
-  if (m.card_ts) return true;
-  if (s.ack)
-    await updateMessage(m.channel_id, s.ack.ts, s.ack.text, ctx, ackBlocks(s.ack.text)).catch((e) =>
-      ctx.log.warn("status clear failed", { meetingId: m.id, error: errMsg(e) }),
-    );
-  return false;
+  if (!m.card_ts && s.ackTs) m.card_ts = s.ackTs;
+  return Boolean(m.card_ts);
 }
 
 // ---- upload and drafting (§8) -----------------------------------------------------------
@@ -183,17 +178,14 @@ export async function handleUpload(ctx: Ctx, ev: UploadEvent): Promise<void> {
     await reply(ctx, thread, `Already processed${link ? `, see ${link}` : ""}.`);
     return;
   }
-  const extra =
-    ev.files.length > 1
-      ? " Only the first supported file is used; upload one transcript per message."
-      : "";
-  const text = `Received *${file.name ?? file.id}*. Drafting minutes…${extra}`;
-  const ts = await reply(ctx, thread, text);
-  void runDraft(ctx, m, { ts, text });
+  const ts = await postInThread(ev.channel, ev.ts, WORKING, ctx, [
+    statusBlock({ stage: "Reading file", startedAt: Date.now(), sentAt: 0 }, Date.now()),
+  ]);
+  void runDraft(ctx, m, ts);
 }
 
 /** RECEIVED/DRAFT_FAILED → EXTRACTING → DRAFTING → DRAFT (§2). */
-async function runDraft(ctx: Ctx, m: Meeting, ack?: Status["ack"]): Promise<void> {
+async function runDraft(ctx: Ctx, m: Meeting, ackTs?: string): Promise<void> {
   if (!store.transition(m, ["RECEIVED", "DRAFT_FAILED"], "EXTRACTING")) return;
   const reject = async (message: string) => {
     store.transition(m, ["EXTRACTING"], "REJECTED", message);
@@ -201,7 +193,7 @@ async function runDraft(ctx: Ctx, m: Meeting, ack?: Status["ack"]): Promise<void
     await refreshCard(ctx, m.id);
   };
   try {
-    await setStatus(ctx, m, "Reading file", ack);
+    await setStatus(ctx, m, "Reading file", ackTs);
     // Always files.info first: event file objects may be partial.
     const info = await fileInfo(m.file_id, ctx);
     const name = info.name ?? m.file_name ?? m.file_id;
