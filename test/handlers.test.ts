@@ -1,0 +1,168 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import * as store from "../src/store.ts";
+import { handleAction } from "../src/handlers.ts";
+import { retryPublish, runPublish } from "../src/publish.ts";
+import type { Ctx } from "../src/config.ts";
+import type { PendingEdit } from "../src/edit.ts";
+import { narrativeOf } from "../src/canvas.ts";
+import { sectionHash } from "../src/edit.ts";
+import { makeDraft } from "./helpers.ts";
+
+const CANVAS = "## Summary\n\nhello\n\n## Decisions\n\n- d\n\n## Open issues\n\nNone\n";
+
+// Fake Slack client: records method names, answers with minimal responses.
+let calls: string[] = [];
+let failCanvasEdit = false;
+let listResponse: Record<string, unknown> = {};
+let n = 100;
+
+const answer = (name: string): unknown => {
+  calls.push(name);
+  if (name === "files.info")
+    return {
+      file: {
+        title: "T",
+        permalink: "https://x.slack.com/p",
+        url_private_download: "https://files.slack.com/f",
+      },
+    };
+  if (name === "conversations.open") return { channel: { id: `D${n++}` } };
+  if (name === "canvases.sections.lookup") return { sections: [{ id: "S1" }] };
+  if (name === "canvases.edit" && failCanvasEdit) throw new Error("canvas_edit_failed");
+  if (name === "slackLists.create") return { list_id: `L${n++}`, ...listResponse };
+  if (name === "slackLists.items.create") return {};
+  return { ok: true, ts: String(++n) };
+};
+
+const fake = (path: string[]): unknown =>
+  new Proxy(function () {}, {
+    get: (_t, k) =>
+      k === "then" ? undefined : k === "token" ? "xoxb-x" : fake([...path, String(k)]),
+    apply: async (_t, _this, args: unknown[]) =>
+      answer(path.at(-1) === "apiCall" ? String(args[0]) : path.slice(1).join(".")),
+  });
+
+const quiet = { info() {}, warn() {}, error() {} };
+const ctx = { cfg: { FAULT_INJECT: "" }, client: fake(["client"]), log: quiet } as unknown as Ctx;
+
+const inDraft = (fileId: string) => {
+  const m = store.createMeeting({
+    file_id: fileId,
+    file_name: "a.txt",
+    uploader_id: "U1",
+    channel_id: "D1",
+    thread_ts: `1.${fileId}`,
+  })!;
+  Object.assign(m, {
+    state: "DRAFT",
+    draft: makeDraft(),
+    draft_version: 1,
+    canvas_id: "F9",
+    canvas_url: "https://x.slack.com/c",
+    card_ts: "5",
+  });
+  return m;
+};
+
+const click = (m: store.Meeting, action: string, messageTs?: string) =>
+  handleAction(ctx, {
+    actionId: `wf02:${action}:${m.id}`,
+    userId: "U1",
+    value: `${m.id}:1`,
+    messageTs,
+  });
+
+const pending = (ops: PendingEdit["ops"]): PendingEdit => ({
+  ops,
+  summary: "s",
+  notApplied: [],
+  baseDraftVersion: 1,
+  sectionHashes: {},
+});
+
+beforeEach(() => {
+  store.resetStore();
+  calls = [];
+  failCanvasEdit = false;
+  listResponse = {};
+  globalThis.fetch = async () => new Response(CANVAS);
+});
+
+describe("edit lock (S1)", () => {
+  it("does not confirm while an edit is running", async () => {
+    const m = inDraft("A");
+    expect(store.claimEdit(m)).toBe(true);
+    expect(store.confirmMeeting(m, 1, "U1")).toBe(false);
+    await click(m, "confirm");
+    expect(m.state).toBe("DRAFT");
+    expect(calls).toContain("chat.postEphemeral");
+  });
+
+  it("does not apply while another edit is running", async () => {
+    const m = inDraft("B");
+    store.setPendingEdit(m, pending([{ type: "action.delete", key: "A2" }]), "7");
+    store.claimEdit(m);
+    await click(m, "apply", "7");
+    expect(m.draft_version).toBe(1);
+    expect(m.pending_edit === null).toBe(false);
+    expect(m.edit_busy).toBe(true); // still held by the other edit
+  });
+
+  it("releases the lock after Apply", async () => {
+    const m = inDraft("C");
+    store.setPendingEdit(m, pending([{ type: "action.delete", key: "A2" }]), "7");
+    await click(m, "apply", "7");
+    expect(m.draft_version).toBe(2);
+    expect(m.draft!.actions.map((a) => a.key)).toEqual(["A1"]);
+    expect(m.edit_busy).toBe(false);
+  });
+});
+
+describe("Apply when the canvas write fails (S2)", () => {
+  it("leaves the card data unchanged and clears the pending edit", async () => {
+    const m = inDraft("D");
+    const p = pending([
+      { type: "action.delete", key: "A2" },
+      { type: "section.replace", section: "summary", markdown: "new" },
+    ] as PendingEdit["ops"]);
+    // Hash of the canvas summary the fake download returns, so Apply reaches the write.
+    p.sectionHashes = { summary: sectionHash(narrativeOf(CANVAS).summary) };
+    store.setPendingEdit(m, p, "7");
+    failCanvasEdit = true;
+    await click(m, "apply", "7");
+    expect(m.draft_version).toBe(1);
+    expect(m.draft!.actions.map((a) => a.key)).toEqual(["A1", "A2"]);
+    expect(m.pending_edit).toBeNull();
+    expect(m.pending_edit_ts).toBeNull();
+    expect(m.edit_busy).toBe(false);
+  });
+});
+
+describe("List create without list_metadata (S3)", () => {
+  it("keeps the list ID and does not create a second List on Retry", async () => {
+    const m = inDraft("E");
+    m.draft!.actions = [
+      { key: "A1", title: "x", ownerHint: null, ownerId: "U2", due: "2026-12-24", dueHint: null },
+    ];
+    m.draft!.extraRecipients = ["U2"];
+    store.confirmMeeting(m, 1, "U1");
+    await runPublish(ctx, m);
+    expect(m.list_id === null).toBe(false);
+    await retryPublish(ctx, m);
+    expect(calls.filter((c) => c === "slackLists.create")).toHaveLength(1);
+  });
+
+  it("marks an item created when the response has no item id", async () => {
+    const m = inDraft("F");
+    m.draft!.actions = [
+      { key: "A1", title: "x", ownerHint: null, ownerId: "U2", due: "2026-12-24", dueHint: null },
+    ];
+    m.draft!.extraRecipients = ["U2"];
+    listResponse = { list_metadata: { schema: [] } };
+    store.confirmMeeting(m, 1, "U1");
+    await runPublish(ctx, m);
+    expect(m.items[0]!.status).toBe("created");
+    expect(m.items[0]!.item_id).toBeNull();
+    expect(calls.filter((c) => c === "slackLists.items.create")).toHaveLength(1);
+  });
+});
