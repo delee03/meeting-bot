@@ -50,7 +50,8 @@ export async function callLogged(
 
 export function createSlackClient(token: string): WebClient {
   if (!token.trim()) throw new Error("SLACK_BOT_TOKEN is required");
-  return new WebClient(token, { timeout: SLACK_API_TIMEOUT_MS });
+  // Default web-api retries (10 over ~30 min) would hang a publish run; keep it short.
+  return new WebClient(token, { timeout: SLACK_API_TIMEOUT_MS, retryConfig: { retries: 2 } });
 }
 
 export async function postInThread(

@@ -42,7 +42,9 @@ export function truncate(s: string, max: number): string {
 }
 
 /** Escape user text for mrkdwn so it cannot create mentions or links. */
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+/** Slack requires & < > to be escaped in mrkdwn text (docs.slack.dev, "Formatting message text"). */
+export const esc = (s: string) =>
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const mrkdwn = (text: string) => ({ type: "mrkdwn", text: truncate(text, 3000) });
 const plain = (text: string, max = 75) => ({
   type: "plain_text",

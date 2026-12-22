@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changesModal, parseAid, renderCard, renderPreview, truncate } from "../src/card.ts";
+import { changesModal, esc, parseAid, renderCard, renderPreview, truncate } from "../src/card.ts";
 import { shouldFail } from "../src/config.ts";
 import type { Meeting } from "../src/store.ts";
 import { decodeText, detectType, isTooShort } from "../src/extract.ts";
@@ -84,6 +84,9 @@ describe("renderCard", () => {
     const d = makeDraft();
     d.actions[0]!.title = "<!channel> ping";
     expect(JSON.stringify(renderCard(row(d)))).toContain("&lt;!channel&gt; ping");
+  });
+  it("esc escapes only & < > (DM text)", () => {
+    expect(esc("<https://x|click> & <!here>")).toBe("&lt;https://x|click&gt; &amp; &lt;!here&gt;");
   });
 });
 

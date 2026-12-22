@@ -3,7 +3,7 @@ import { transition } from "./store.ts";
 import type { Delivery, DeliveryKind, Item, Meeting, Step, StepName } from "./store.ts";
 import { recipientIds, type DraftAction, type Lang } from "./draft.ts";
 import { HEADINGS, renderActions, renderDetails } from "./canvas.ts";
-import type { Outcome } from "./card.ts";
+import { esc, type Outcome } from "./card.ts";
 import { refreshCard } from "./handlers.ts";
 import {
   createList,
@@ -229,7 +229,7 @@ async function publishOnce(ctx: Ctx, row: Meeting): Promise<void> {
       ctx,
       row,
       "recipient",
-      () => `*${title}*${draft.meta.date ? ` (${draft.meta.date})` : ""}\nMinutes: ${link}`,
+      () => `*${esc(title)}*${draft.meta.date ? ` (${draft.meta.date})` : ""}\nMinutes: ${link}`,
     );
 
     // BR-14 default: the List is created even if some recipient DMs failed.
@@ -280,9 +280,9 @@ async function publishOnce(ctx: Ctx, row: Meeting): Promise<void> {
         row,
         "assignee",
         (u) =>
-          `You have actions from *${title}*\nMinutes: ${link}\nAction list: ${row.list_url ?? ""}\n` +
+          `You have actions from *${esc(title)}*\nMinutes: ${link}\nAction list: ${row.list_url ?? ""}\n` +
           mine(u)
-            .map((a) => `• ${a.title} (due ${a.due ?? "—"})`)
+            .map((a) => `• ${esc(a.title)} (due ${a.due ?? "—"})`)
             .join("\n"),
         // Hold an assignee's DM until all their items exist (§7.6).
         (u) => mine(u).every((a) => created.has(a.key)),
