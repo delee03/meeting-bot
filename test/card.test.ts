@@ -8,22 +8,23 @@ import {
   truncate,
 } from "../src/card.ts";
 import { shouldFail } from "../src/config.ts";
-import type { MeetingRow } from "../src/db.ts";
+import type { Meeting } from "../src/store.ts";
 import { decodeText, detectType, isTooShort } from "../src/extract.ts";
 import { makeDraft } from "./helpers.ts";
 
 const n = (k: number) => Array.from({ length: k }, (_, i) => i);
 
-const row = (over: Partial<MeetingRow> = {}) =>
+const row = (draft = makeDraft(), over: Partial<Meeting> = {}) =>
   ({
     id: 7,
     state: "DRAFT",
+    draft,
     draft_version: 3,
     file_name: "notes.txt",
     canvas_url: "https://x.slack.com/docs/F1",
-    pending_edit_json: null,
+    pending_edit: null,
     ...over,
-  }) as MeetingRow;
+  }) as Meeting;
 
 const actionIds = (blocks: unknown) =>
   [...JSON.stringify(blocks).matchAll(/"action_id":"([^"]+)"/g)].map((m) => m[1]);
@@ -39,7 +40,7 @@ describe("layoutCard", () => {
 
 describe("renderCard", () => {
   it("hides Confirm while the draft is invalid and shows it once valid", () => {
-    expect(actionIds(renderCard(row(), makeDraft()))).not.toContain("wf02:confirm:7");
+    expect(actionIds(renderCard(row()))).not.toContain("wf02:confirm:7");
     const ok = makeDraft({
       actions: [
         {
@@ -53,10 +54,10 @@ describe("renderCard", () => {
       ],
       extraRecipients: ["U1"],
     });
-    const ids = actionIds(renderCard(row(), ok));
+    const ids = actionIds(renderCard(row(ok)));
     expect(ids).toContain("wf02:confirm:7");
     expect(ids).toContain("wf02:owner:7:A1");
-    expect(JSON.stringify(renderCard(row(), ok))).toContain('"value":"7:3"');
+    expect(JSON.stringify(renderCard(row(ok)))).toContain('"value":"7:3"');
   });
 
   it("splits a large card into messages of at most 50 blocks", () => {
@@ -68,7 +69,7 @@ describe("renderCard", () => {
       due: null,
       dueHint: null,
     }));
-    const msgs = renderCard(row(), makeDraft({ actions }));
+    const msgs = renderCard(row(makeDraft({ actions })));
     expect(msgs.length).toBeGreaterThan(1);
     expect(msgs.every((m) => m.length <= 50)).toBe(true);
   });
@@ -76,7 +77,7 @@ describe("renderCard", () => {
   it("escapes user text so it cannot mention or link", () => {
     const d = makeDraft();
     d.actions[0]!.title = "<!channel> ping";
-    expect(JSON.stringify(renderCard(row(), d))).toContain("&lt;!channel&gt; ping");
+    expect(JSON.stringify(renderCard(row(d)))).toContain("&lt;!channel&gt; ping");
   });
 });
 

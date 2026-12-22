@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { deriveOutcome } from "../src/publish.ts";
-import type { DeliveryRow, ItemRow, StepRow } from "../src/db.ts";
+import type { Delivery, Item, Step } from "../src/store.ts";
 
-type Steps = Pick<StepRow, "step" | "status">[];
-type Deliveries = Pick<DeliveryRow, "kind" | "status">[];
-type Items = Pick<ItemRow, "status">[];
+type Steps = Pick<Step, "step" | "status">[];
+type Deliveries = Pick<Delivery, "kind" | "status">[];
+type Items = Pick<Item, "status">[];
 
 const okSteps: Steps = [
   { step: "lock", status: "ok" },
@@ -18,12 +18,15 @@ const allSent: Deliveries = [
 ];
 const allCreated: Items = [{ status: "created" }, { status: "created" }];
 
+const outcome = (steps: Steps, deliveries: Deliveries, items: Items, actionCount: number) =>
+  deriveOutcome({ steps, deliveries, items, draft: { actions: Array(actionCount).fill(null) } });
+
 const state = (steps = okSteps, deliveries = allSent, items = allCreated, actionCount = 2) =>
-  deriveOutcome(steps, deliveries, items, actionCount).state;
+  outcome(steps, deliveries, items, actionCount).state;
 
 describe("deriveOutcome", () => {
   it("is PUBLISHED_ASSIGNED when everything succeeded", () => {
-    const o = deriveOutcome(okSteps, allSent, allCreated, 2);
+    const o = outcome(okSteps, allSent, allCreated, 2);
     expect(o.state).toBe("PUBLISHED_ASSIGNED");
     expect([
       o.recipientsSent,
@@ -46,7 +49,7 @@ describe("deriveOutcome", () => {
   });
 
   it("is PUBLISH_INCOMPLETE when a recipient DM failed", () => {
-    const o = deriveOutcome(
+    const o = outcome(
       okSteps,
       [
         { kind: "recipient", status: "sent" },
