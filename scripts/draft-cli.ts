@@ -19,5 +19,5 @@ if (isTooShort(text)) throw new Error("too little text");
 const out = await draftMinutes(loadLlmConfig(), basename(path), text);
 const { draft, narrative } = normaliseDraft(out);
 console.log("=== raw LLM output\n" + JSON.stringify(out, null, 2));
-console.log("\n=== card data (draft_json)\n" + JSON.stringify(draft, null, 2));
+console.log("\n=== card data (draft)\n" + JSON.stringify(draft, null, 2));
 console.log("\n=== canvas markdown\n" + renderNarrative(narrative, draft.meta.language));

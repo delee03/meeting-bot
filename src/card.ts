@@ -1,6 +1,6 @@
 import type { KnownBlock } from "@slack/types";
 import { diffLines } from "diff";
-import type { DeliveryRow, ItemRow, MeetingRow, MeetingState, StepRow } from "./db.ts";
+import type { Meeting, MeetingState } from "./store.ts";
 import { recipientIds, unmappedNames, validateDraft, type Draft, type Narrative } from "./draft.ts";
 import { describeOp, type Op } from "./edit.ts";
 
@@ -113,10 +113,10 @@ export function layoutCard<T>(head: T[], body: T[], foot: T[], max = MAX_BLOCKS)
   return out;
 }
 
-const titleOf = (row: MeetingRow, d: Draft | null) =>
+const titleOf = (row: Meeting, d: Draft | null) =>
   d?.meta.title ?? row.file_name ?? "Meeting minutes";
 
-function metaLine(row: MeetingRow, d: Draft): string {
+function metaLine(row: Meeting, d: Draft): string {
   return [
     d.meta.date ?? "date —",
     d.meta.hostName ? `host ${esc(d.meta.hostName)}` : "host —",
@@ -129,10 +129,10 @@ function metaLine(row: MeetingRow, d: Draft): string {
     .join(" · ");
 }
 
-const showChanges = (row: MeetingRow) =>
+const showChanges = (row: Meeting) =>
   button("Show changes", aid(A.changes, row.id), String(row.id));
 
-function headBlocks(row: MeetingRow, d: Draft): Block[] {
+function headBlocks(row: Meeting, d: Draft): Block[] {
   const out: Block[] = [header(titleOf(row, d)), context(metaLine(row, d))];
   if (d.meta.sourceQuality === "low") {
     out.push(
@@ -152,7 +152,7 @@ function headBlocks(row: MeetingRow, d: Draft): Block[] {
   return out;
 }
 
-function actionBlocks(row: MeetingRow, d: Draft): Block[] {
+function actionBlocks(row: Meeting, d: Draft): Block[] {
   const out: Block[] = [section(`*Actions* (${d.actions.length})`)];
   if (d.actions.length === 0) out.push(context("No actions. Nothing goes to a List."));
   for (const a of d.actions) {
@@ -192,7 +192,7 @@ function actionBlocks(row: MeetingRow, d: Draft): Block[] {
   return out;
 }
 
-function recipientBlocks(row: MeetingRow, d: Draft): Block[] {
+function recipientBlocks(row: Meeting, d: Draft): Block[] {
   const out: Block[] = [divider(), section("*Recipients*")];
   for (const p of d.people) {
     out.push({
@@ -224,8 +224,8 @@ function recipientBlocks(row: MeetingRow, d: Draft): Block[] {
   return out;
 }
 
-function draftFoot(row: MeetingRow, d: Draft): Block[] {
-  const v = validateDraft(d, { pendingEdit: row.pending_edit_json !== null });
+function draftFoot(row: Meeting, d: Draft): Block[] {
+  const v = validateDraft(d, { pendingEdit: row.pending_edit !== null });
   const out: Block[] = [divider()];
   if (row.last_edit_summary) out.push(context(`Last edit: ${esc(row.last_edit_summary)}`));
   if (!v.ok) out.push(context(`:no_entry: Confirm is unavailable: ${esc(v.problems.join("; "))}`));
@@ -259,15 +259,7 @@ export interface Outcome {
   assigneesTotal: number;
 }
 
-interface PublishView {
-  outcome: Outcome;
-  steps: StepRow[];
-  deliveries: DeliveryRow[];
-  items: ItemRow[];
-}
-
-function publishBlocks(row: MeetingRow, d: Draft, pv: PublishView): Block[] {
-  const o = pv.outcome;
+function publishBlocks(row: Meeting, d: Draft, o: Outcome): Block[] {
   const lines = [
     `*${OUTCOME_LABEL[row.state] ?? row.state}*`,
     `Recipients: ${o.recipientsSent}/${o.recipientsTotal}`,
@@ -288,13 +280,13 @@ function publishBlocks(row: MeetingRow, d: Draft, pv: PublishView): Block[] {
     section(lines.join("\n"), showChanges(row)),
   ];
   const failed = [
-    ...pv.deliveries
+    ...row.deliveries
       .filter((x) => x.status === "failed")
       .map((x) => `${x.kind} DM <@${x.user_id}>: ${esc(x.error ?? "failed")}`),
-    ...pv.items
+    ...row.items
       .filter((x) => x.status === "failed")
       .map((x) => `item ${x.action_key}: ${esc(x.error ?? "failed")}`),
-    ...pv.steps
+    ...row.steps
       .filter((x) => x.status === "failed")
       .map((x) => `${x.step}: ${esc(x.error ?? "failed")}`),
   ];
@@ -311,8 +303,9 @@ function publishBlocks(row: MeetingRow, d: Draft, pv: PublishView): Block[] {
   return out;
 }
 
-/** The card as one or more messages (§6.4). `pv` is given once the meeting is confirmed. */
-export function renderCard(row: MeetingRow, draft: Draft | null, pv?: PublishView): KnownBlock[][] {
+/** The card as one or more messages (§6.4). `outcome` is given once the meeting is confirmed. */
+export function renderCard(row: Meeting, outcome?: Outcome): KnownBlock[][] {
+  const draft = row.draft;
   let msgs: Block[][];
   if (row.state === "DRAFT" && draft) {
     msgs = layoutCard(
@@ -320,8 +313,8 @@ export function renderCard(row: MeetingRow, draft: Draft | null, pv?: PublishVie
       [...actionBlocks(row, draft), ...recipientBlocks(row, draft)],
       draftFoot(row, draft),
     );
-  } else if (draft && pv) {
-    msgs = [publishBlocks(row, draft, pv)];
+  } else if (draft && outcome) {
+    msgs = [publishBlocks(row, draft, outcome)];
   } else if (row.state === "CANCELLED") {
     msgs = [[section(`*${esc(titleOf(row, draft))}*: cancelled. The draft canvas was deleted.`)]];
   } else if (row.state === "DRAFT_FAILED") {
@@ -339,8 +332,8 @@ export function renderCard(row: MeetingRow, draft: Draft | null, pv?: PublishVie
   return msgs.map(blocks);
 }
 
-export const cardText = (row: MeetingRow, draft: Draft | null) =>
-  `${titleOf(row, draft)}: ${OUTCOME_LABEL[row.state] ?? row.state}`;
+export const cardText = (row: Meeting) =>
+  `${titleOf(row, row.draft)}: ${OUTCOME_LABEL[row.state] ?? row.state}`;
 
 /** Placeholder for card messages no longer needed after the card shrinks. */
 export const continuedBlocks = () => blocks([context("(card continued above)")]);

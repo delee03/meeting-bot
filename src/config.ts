@@ -1,6 +1,5 @@
 import type { WebClient } from "@slack/web-api";
 import { z } from "zod";
-import type { DB } from "./db.ts";
 
 const LlmSchema = z.object({
   LITELLM_BASE_URL: z.string().url(),
@@ -13,7 +12,6 @@ const LlmSchema = z.object({
 const ConfigSchema = LlmSchema.extend({
   SLACK_BOT_TOKEN: z.string().startsWith("xoxb-"),
   SLACK_APP_TOKEN: z.string().startsWith("xapp-"),
-  DB_PATH: z.string().default("./data/wf02.db"),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   FAULT_INJECT: z.string().default(""),
 });
@@ -36,7 +34,6 @@ export const loadLlmConfig = (env = process.env): LlmConfig => parse(LlmSchema, 
 
 export interface Ctx {
   cfg: Config;
-  db: DB;
   client: WebClient;
   log: Pick<Console, "info" | "warn" | "error">;
 }
@@ -47,7 +44,8 @@ export function errMsg(e: unknown): string {
 }
 
 // Dev-only fault injection for the e2e retry tests. FAULT_INJECT is a comma list of
-// `kind` or `kind:id`, e.g. `dm:U0ABC,item:A2,lock,assignee:U0DEF`.
+// `kind` or `kind:id`, e.g. `dm:U0ABC,item:A2,lock,assignee:U0DEF`. Each matching call fails
+// only the first time, so Retry succeeds without a restart (a restart would lose all state).
 type FaultKind = "lock" | "canvas_write" | "list" | "dm" | "assignee" | "item";
 
 export function shouldFail(spec: string, kind: FaultKind, id?: string): boolean {
@@ -55,7 +53,11 @@ export function shouldFail(spec: string, kind: FaultKind, id?: string): boolean 
   return faults.includes(kind) || (id !== undefined && faults.includes(`${kind}:${id}`));
 }
 
+const fired = new Set<string>();
+
 export function maybeFail(ctx: Ctx, kind: FaultKind, id?: string): void {
-  if (shouldFail(ctx.cfg.FAULT_INJECT, kind, id))
-    throw new Error(`FAULT_INJECT ${kind}${id ? `:${id}` : ""}`);
+  const key = `${kind}:${id ?? ""}`;
+  if (fired.has(key) || !shouldFail(ctx.cfg.FAULT_INJECT, kind, id)) return;
+  fired.add(key);
+  throw new Error(`FAULT_INJECT ${kind}${id ? `:${id}` : ""}`);
 }

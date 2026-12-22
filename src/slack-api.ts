@@ -280,25 +280,3 @@ export async function createListItem(
   if (typeof id !== "string") throw new Error("unexpected response: missing item id");
   return id;
 }
-
-/** Item ID whose fields contain `text`, following cursors. Used to find items created before a crash. */
-export async function findListItem(
-  listId: string,
-  text: string,
-  deps: SlackDeps,
-): Promise<string | null> {
-  let cursor: string | undefined;
-  do {
-    const r = await deps.client.apiCall("slackLists.items.list", {
-      list_id: listId,
-      limit: 100,
-      ...(cursor ? { cursor } : {}),
-    });
-    for (const it of (r.items ?? []) as { id: string; fields?: unknown }[]) {
-      if (JSON.stringify(it.fields ?? []).includes(JSON.stringify(text))) return it.id;
-    }
-    cursor =
-      (r.response_metadata as { next_cursor?: string } | undefined)?.next_cursor || undefined;
-  } while (cursor);
-  return null;
-}

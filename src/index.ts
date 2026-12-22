@@ -1,8 +1,6 @@
 import { App, LogLevel } from "@slack/bolt";
 import { errMsg, loadConfig, type Ctx } from "./config.ts";
-import { openDb, recoverOnStartup } from "./db.ts";
 import { handleAction, handleThreadReply, handleUpload } from "./handlers.ts";
-import { runPublish } from "./publish.ts";
 import { createSlackClient } from "./slack-api.ts";
 
 interface ImMessage {
@@ -43,12 +41,7 @@ async function main() {
     logLevel: cfg.LOG_LEVEL === "debug" ? LogLevel.DEBUG : LogLevel.INFO,
   });
   // Bolt's own client handles Socket Mode acks; app work goes through the 10 s-timeout client.
-  const ctx: Ctx = {
-    cfg,
-    db: openDb(cfg.DB_PATH),
-    client: createSlackClient(cfg.SLACK_BOT_TOKEN),
-    log,
-  };
+  const ctx: Ctx = { cfg, client: createSlackClient(cfg.SLACK_BOT_TOKEN), log };
 
   // message.im covers uploads and thread replies (§9). Bolt acks events itself; work runs un-awaited.
   app.event("message", async ({ event, context }) => {
@@ -95,12 +88,6 @@ async function main() {
 
   await app.start();
   log.info("WF02 meeting bot running (Socket Mode)");
-
-  // Startup resume (§2): PUBLISHING rows re-run; interrupted drafts become DRAFT_FAILED.
-  for (const id of recoverOnStartup(ctx.db)) {
-    log.info("resuming publish", { meetingId: id });
-    void runPublish(ctx, id).catch((e) => log.error("resume failed", errMsg(e)));
-  }
 }
 
 main().catch((e) => {

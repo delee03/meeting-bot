@@ -1,6 +1,6 @@
 import { errMsg, type Ctx } from "./config.ts";
-import * as db from "./db.ts";
-import type { MeetingRow } from "./db.ts";
+import * as store from "./store.ts";
+import type { Meeting } from "./store.ts";
 import { mapPerson, normaliseDraft, validateDraft, type Draft } from "./draft.ts";
 import {
   HEADINGS,
@@ -46,16 +46,16 @@ import {
   upsertSection,
 } from "./slack-api.ts";
 
-const reply = (ctx: Ctx, row: Pick<MeetingRow, "channel_id" | "thread_ts">, text: string) =>
+const reply = (ctx: Ctx, row: Pick<Meeting, "channel_id" | "thread_ts">, text: string) =>
   postInThread(row.channel_id, row.thread_ts, text, ctx);
 
-const ephemeral = (ctx: Ctx, row: MeetingRow, userId: string, text: string) =>
+const ephemeral = (ctx: Ctx, row: Meeting, userId: string, text: string) =>
   postEphemeral(row.channel_id, userId, row.thread_ts, text, ctx).catch(() => undefined);
 
 /** Replace a preview message with its final status; the preview may already be gone. */
 const closePreview = (
   ctx: Ctx,
-  row: MeetingRow,
+  row: Meeting,
   ts: string | null,
   status: Parameters<typeof previewStatus>[0],
   note = "",
@@ -72,41 +72,27 @@ const closePreview = (
 
 /** Re-render the card in place; posts extra messages when it grows, blanks surplus ones. */
 export async function refreshCard(ctx: Ctx, id: number): Promise<void> {
-  const row = db.getMeeting(ctx.db, id);
-  if (!row) return;
-  const draft = row.draft_json ? db.parseDraft(row) : null;
-  const pv =
-    draft && row.confirmed_at
-      ? {
-          outcome: deriveOutcome(
-            db.steps(ctx.db, id),
-            db.deliveries(ctx.db, id),
-            db.items(ctx.db, id),
-            draft.actions.length,
-          ),
-          steps: db.steps(ctx.db, id),
-          deliveries: db.deliveries(ctx.db, id),
-          items: db.items(ctx.db, id),
-        }
-      : undefined;
-  const messages = renderCard(row, draft, pv);
-  const text = cardText(row, draft);
-  const old = row.card_ts_json ? (JSON.parse(row.card_ts_json) as string[]) : [];
+  const m = store.getMeeting(id);
+  if (!m) return;
+  const outcome = m.draft && m.confirmed_at ? deriveOutcome(m) : undefined;
+  const messages = renderCard(m, outcome);
+  const text = cardText(m);
+  const old = m.card_ts;
   const next: string[] = [];
   for (let i = 0; i < Math.max(messages.length, old.length); i++) {
     const blocks = messages[i];
     const ts = old[i];
     if (ts)
       await updateMessage(
-        row.channel_id,
+        m.channel_id,
         ts,
         blocks ? text : "(card continued above)",
         ctx,
         blocks ?? continuedBlocks(),
       );
-    next.push(ts ?? (await postInThread(row.channel_id, row.thread_ts, text, ctx, blocks)));
+    next.push(ts ?? (await postInThread(m.channel_id, m.thread_ts, text, ctx, blocks)));
   }
-  db.updateMeeting(ctx.db, id, { card_ts_json: JSON.stringify(next) });
+  m.card_ts = next;
 }
 
 // ---- upload and drafting (§8) -----------------------------------------------------------
@@ -124,44 +110,41 @@ export async function handleUpload(ctx: Ctx, ev: UploadEvent): Promise<void> {
   const file = ev.files.find((f) => detectType(f.name ?? null, f.filetype ?? null)) ?? ev.files[0];
   if (!file) return;
   const thread = { channel_id: ev.channel, thread_ts: ev.ts };
-  const id = db.insertMeeting(ctx.db, {
+  const m = store.createMeeting({
     file_id: file.id,
     file_name: file.name ?? null,
     uploader_id: ev.user,
     ...thread,
   });
-  if (id === null) {
+  if (!m) {
     if (ev.retryNum) return; // Slack redelivery of the same event: stay silent.
-    const prev = db.getByFileId(ctx.db, file.id);
+    const prev = store.getByFileId(file.id);
     const link = prev
       ? await getPermalink(prev.channel_id, prev.thread_ts, ctx).catch(() => null)
       : null;
     await reply(ctx, thread, `Already processed${link ? `, see ${link}` : ""}.`);
     return;
   }
-  db.audit(ctx.db, id, ev.user, "received", { file_id: file.id });
   const extra =
     ev.files.length > 1
       ? " Only the first supported file is used; upload one transcript per message."
       : "";
   await reply(ctx, thread, `Received *${file.name ?? file.id}*. Drafting minutes…${extra}`);
-  void runDraft(ctx, id);
+  void runDraft(ctx, m);
 }
 
 /** RECEIVED/DRAFT_FAILED → EXTRACTING → DRAFTING → DRAFT (§2). */
-async function runDraft(ctx: Ctx, id: number): Promise<void> {
-  if (!db.transition(ctx.db, id, ["RECEIVED", "DRAFT_FAILED"], "EXTRACTING")) return;
-  const row = db.getMeeting(ctx.db, id)!;
+async function runDraft(ctx: Ctx, m: Meeting): Promise<void> {
+  if (!store.transition(m, ["RECEIVED", "DRAFT_FAILED"], "EXTRACTING")) return;
   const reject = async (message: string) => {
-    db.transition(ctx.db, id, ["EXTRACTING"], "REJECTED", message);
-    db.audit(ctx.db, id, null, "rejected");
-    await refreshCard(ctx, id);
+    store.transition(m, ["EXTRACTING"], "REJECTED", message);
+    await refreshCard(ctx, m.id);
   };
   try {
     // Always files.info first: event file objects may be partial.
-    const info = await fileInfo(row.file_id, ctx);
-    const name = info.name ?? row.file_name ?? row.file_id;
-    db.updateMeeting(ctx.db, id, { file_name: name });
+    const info = await fileInfo(m.file_id, ctx);
+    const name = info.name ?? m.file_name ?? m.file_id;
+    m.file_name = name;
     const type = detectType(name, info.filetype);
     if (!type)
       return reject(`Unsupported file type for *${name}*. Upload a .txt, .md or .docx transcript.`);
@@ -169,40 +152,38 @@ async function runDraft(ctx: Ctx, id: number): Promise<void> {
     const text = await extractText(type, await downloadFile(info.url, ctx));
     if (isTooShort(text)) return reject(`*${name}* has too little text to draft minutes from.`);
 
-    db.transition(ctx.db, id, ["EXTRACTING"], "DRAFTING");
-    const out = await draftMinutes(ctx.cfg, name, text);
-    const { draft, narrative } = normaliseDraft(out);
-    db.saveFirstDraft(ctx.db, id, JSON.stringify(out), draft);
+    store.transition(m, ["EXTRACTING"], "DRAFTING");
+    const { draft, narrative } = normaliseDraft(await draftMinutes(ctx.cfg, name, text));
+    if (m.state !== "DRAFTING") return;
+    m.draft = draft;
+    m.draft_version = 1;
 
     // Reuse a canvas from an earlier failed attempt so a retry never creates a second one.
-    let canvasId = db.getMeeting(ctx.db, id)!.canvas_id;
-    if (!canvasId) {
+    if (!m.canvas_id) {
       const lang = draft.meta.language;
-      canvasId = await createCanvas(
+      m.canvas_id = await createCanvas(
         draft.meta.title ?? untitled(lang),
         renderNarrative(narrative, lang),
         ctx,
       );
-      db.updateMeeting(ctx.db, id, { canvas_id: canvasId });
-      db.audit(ctx.db, id, null, "canvas_created", { canvas_id: canvasId });
     }
-    const url = (await fileInfo(canvasId, ctx)).permalink;
+    const url = (await fileInfo(m.canvas_id, ctx)).permalink;
     if (!url) throw new Error("canvas has no permalink");
+    m.canvas_url = url;
     // The baseline for Show changes is what the canvas returns, not what was sent.
-    const baseline = canvasToText((await readCanvas(canvasId, ctx)).raw);
-    db.updateMeeting(ctx.db, id, { canvas_url: url, ai_canvas_text: baseline });
+    m.ai_canvas_text = canvasToText((await readCanvas(m.canvas_id, ctx)).raw);
 
-    if (!db.transition(ctx.db, id, ["DRAFTING"], "DRAFT")) return;
+    if (!store.transition(m, ["DRAFTING"], "DRAFT")) return;
     await reply(
       ctx,
-      row,
+      m,
       `Draft minutes: ${url}\nEdit summary, decisions and open issues there. Change actions and recipients on the card, or reply in this thread with what to change.`,
     );
-    await refreshCard(ctx, id);
+    await refreshCard(ctx, m.id);
   } catch (e) {
-    ctx.log.error("drafting failed", { meetingId: id, error: errMsg(e) });
-    db.transition(ctx.db, id, ["EXTRACTING", "DRAFTING"], "DRAFT_FAILED", errMsg(e));
-    await refreshCard(ctx, id).catch(() => undefined);
+    ctx.log.error("drafting failed", { meetingId: m.id, error: errMsg(e) });
+    store.transition(m, ["EXTRACTING", "DRAFTING"], "DRAFT_FAILED", errMsg(e));
+    await refreshCard(ctx, m.id).catch(() => undefined);
   }
 }
 
@@ -218,8 +199,8 @@ interface ReplyEvent {
 }
 
 export async function handleThreadReply(ctx: Ctx, ev: ReplyEvent): Promise<void> {
-  const row = db.getByThread(ctx.db, ev.channel, ev.thread_ts);
-  if (!row || row.uploader_id !== ev.user || !db.acceptReply(ctx.db, row.id, ev.ts)) return;
+  const row = store.getByThread(ev.channel, ev.thread_ts);
+  if (!row || row.uploader_id !== ev.user || !store.acceptReply(row, ev.ts)) return;
   if (ev.hasFiles)
     return void (await reply(
       ctx,
@@ -228,10 +209,10 @@ export async function handleThreadReply(ctx: Ctx, ev: ReplyEvent): Promise<void>
     ));
   if (row.state !== "DRAFT")
     return void (await reply(ctx, row, "Edits are closed (published or cancelled)."));
-  if (!db.claimEdit(ctx.db, row.id))
+  if (!store.claimEdit(row))
     return void (await reply(ctx, row, "Still working on your previous edit."));
   try {
-    const draft = db.parseDraft(row);
+    const draft = row.draft!;
     const narrative = narrativeOf((await readCanvas(row.canvas_id!, ctx)).raw);
     const edit = await planEdit(ctx.cfg, draft, narrative, ev.text);
     const sectionHashes: Partial<Record<NarrativeSection, string>> = {};
@@ -239,34 +220,25 @@ export async function handleThreadReply(ctx: Ctx, ev: ReplyEvent): Promise<void>
       if (op.type === "section.replace")
         sectionHashes[op.section] = sectionHash(narrative[op.section]);
 
-    const fresh = db.getMeeting(ctx.db, row.id)!;
-    if (fresh.state !== "DRAFT") return;
+    if (row.state !== "DRAFT") return;
     // A newer reply replaces the pending edit.
-    await closePreview(ctx, row, fresh.pending_edit_ts, "Superseded");
-    const pending: PendingEdit = { ...edit, baseDraftVersion: fresh.draft_version, sectionHashes };
+    await closePreview(ctx, row, row.pending_edit_ts, "Superseded");
+    const base = row.draft_version;
+    const pending: PendingEdit = { ...edit, baseDraftVersion: base, sectionHashes };
     const ts = await postInThread(
       row.channel_id,
       row.thread_ts,
       `Proposed edit: ${edit.summary}`,
       ctx,
-      renderPreview(row.id, fresh.draft_version, draft, edit, narrative),
+      renderPreview(row.id, base, draft, edit, narrative),
     );
-    db.setPendingEdit(
-      ctx.db,
-      row.id,
-      edit.ops.length ? pending : null,
-      edit.ops.length ? ts : null,
-    );
-    db.audit(ctx.db, row.id, row.uploader_id, "edit_proposed", {
-      ops: edit.ops.map((o) => o.type),
-      base: fresh.draft_version,
-    });
+    store.setPendingEdit(row, edit.ops.length ? pending : null, edit.ops.length ? ts : null);
     await refreshCard(ctx, row.id);
   } catch (e) {
     ctx.log.error("edit failed", { meetingId: row.id, error: errMsg(e) });
     await reply(ctx, row, `Could not process that edit: ${errMsg(e)}`);
   } finally {
-    db.releaseEdit(ctx.db, row.id);
+    store.releaseEdit(row);
   }
 }
 
@@ -286,11 +258,11 @@ interface ActionPayload {
 /** Card/picker edit; writeDraft refuses unless the meeting is still in DRAFT. */
 async function editDraft(
   ctx: Ctx,
-  row: MeetingRow,
+  row: Meeting,
   userId: string,
   fn: (d: Draft) => Draft,
 ): Promise<void> {
-  if (db.writeDraft(ctx.db, row.id, fn(db.parseDraft(row))) === null)
+  if (!row.draft || !store.writeDraft(row, fn(row.draft)))
     await ephemeral(ctx, row, userId, "This draft is closed.");
   await refreshCard(ctx, row.id);
 }
@@ -307,7 +279,7 @@ const mapAction = (
 /** Every action is limited to the uploader (D11, UAT-09). */
 export async function handleAction(ctx: Ctx, p: ActionPayload): Promise<void> {
   const parsed = parseAid(p.actionId);
-  const row = parsed && db.getMeeting(ctx.db, parsed.meetingId);
+  const row = parsed && store.getMeeting(parsed.meetingId);
   if (!parsed || !row) return;
   if (row.uploader_id !== p.userId) {
     return void (await ephemeral(
@@ -357,14 +329,14 @@ export async function handleAction(ctx: Ctx, p: ActionPayload): Promise<void> {
         return await applyEdit(ctx, row, p);
       case A.discard:
         await closePreview(ctx, row, row.pending_edit_ts, "Discarded");
-        db.setPendingEdit(ctx.db, row.id, null, null);
+        store.setPendingEdit(row, null, null);
         return await refreshCard(ctx, row.id);
       case A.retry:
-        if (!(await retryPublish(ctx, row.id, p.userId)))
+        if (!(await retryPublish(ctx, row)))
           await ephemeral(ctx, row, p.userId, "Nothing to retry.");
         return;
       case A.retryDraft:
-        return await runDraft(ctx, row.id);
+        return await runDraft(ctx, row);
     }
   } catch (e) {
     ctx.log.error("action failed", { action: parsed.prefix, meetingId: row.id, error: errMsg(e) });
@@ -372,15 +344,15 @@ export async function handleAction(ctx: Ctx, p: ActionPayload): Promise<void> {
   }
 }
 
-async function confirm(ctx: Ctx, row: MeetingRow, p: ActionPayload): Promise<void> {
+async function confirm(ctx: Ctx, row: Meeting, p: ActionPayload): Promise<void> {
   if (row.state !== "DRAFT")
     return void (await ephemeral(ctx, row, p.userId, "This draft is closed."));
-  const v = validateDraft(db.parseDraft(row), { pendingEdit: row.pending_edit_json !== null });
+  const v = validateDraft(row.draft!, { pendingEdit: row.pending_edit !== null });
   if (!v.ok)
     return void (await ephemeral(ctx, row, p.userId, `Cannot confirm: ${v.problems.join("; ")}`));
   // Guarded on the card's draft version and no pending edit: double clicks and stale cards are no-ops.
-  if (!db.confirmMeeting(ctx.db, row.id, Number((p.value ?? "").split(":")[1]), p.userId)) {
-    if (db.getMeeting(ctx.db, row.id)?.state === "DRAFT") {
+  if (!store.confirmMeeting(row, Number((p.value ?? "").split(":")[1]), p.userId)) {
+    if (row.state === "DRAFT") {
       await ephemeral(
         ctx,
         row,
@@ -390,29 +362,27 @@ async function confirm(ctx: Ctx, row: MeetingRow, p: ActionPayload): Promise<voi
     }
     return;
   }
-  await runPublish(ctx, row.id);
+  await runPublish(ctx, row);
 }
 
-async function cancel(ctx: Ctx, row: MeetingRow, userId: string): Promise<void> {
-  if (!db.transition(ctx.db, row.id, ["DRAFT", "DRAFT_FAILED"], "CANCELLED")) {
+async function cancel(ctx: Ctx, row: Meeting, userId: string): Promise<void> {
+  if (!store.transition(row, ["DRAFT", "DRAFT_FAILED"], "CANCELLED")) {
     return void (await ephemeral(ctx, row, userId, "This draft is closed."));
   }
-  db.audit(ctx.db, row.id, userId, "cancelled");
   if (row.canvas_id) {
     try {
       await deleteCanvas(row.canvas_id, ctx); // D31, UAT-08
-      db.audit(ctx.db, row.id, null, "canvas_deleted", { canvas_id: row.canvas_id });
     } catch (e) {
       ctx.log.warn("canvas delete failed", { meetingId: row.id, error: errMsg(e) });
     }
   }
   await closePreview(ctx, row, row.pending_edit_ts, "Discarded");
-  db.setPendingEdit(ctx.db, row.id, null, null);
+  store.setPendingEdit(row, null, null);
   await refreshCard(ctx, row.id);
 }
 
-async function applyEdit(ctx: Ctx, row: MeetingRow, p: ActionPayload): Promise<void> {
-  const pending = db.parsePending(row);
+async function applyEdit(ctx: Ctx, row: Meeting, p: ActionPayload): Promise<void> {
+  const pending = row.pending_edit;
   const previewTs = p.messageTs ?? row.pending_edit_ts;
   if (row.state !== "DRAFT")
     return void (await ephemeral(ctx, row, p.userId, "This draft is closed."));
@@ -425,13 +395,13 @@ async function applyEdit(ctx: Ctx, row: MeetingRow, p: ActionPayload): Promise<v
   }
   const refuse = async (note: string) => {
     await closePreview(ctx, row, previewTs, "Refused", note);
-    db.setPendingEdit(ctx.db, row.id, null, null);
+    store.setPendingEdit(row, null, null);
     await refreshCard(ctx, row.id);
   };
   if (row.draft_version !== pending.baseDraftVersion)
     return refuse("the draft changed, reply again");
 
-  const draft = db.parseDraft(row);
+  const draft = row.draft!;
   const lang = draft.meta.language;
   const { draft: next, sections } = applyOps(draft, pending.ops);
   if (sections.length) {
@@ -441,7 +411,7 @@ async function applyEdit(ctx: Ctx, row: MeetingRow, p: ActionPayload): Promise<v
     }
   }
   // Card data first (version-guarded), then the canvas sections.
-  if (db.writeDraft(ctx.db, row.id, next, pending.baseDraftVersion) === null)
+  if (!store.writeDraft(row, next, pending.baseDraftVersion))
     return refuse("the draft changed, reply again");
   for (const s of sections) {
     await upsertSection(
@@ -452,21 +422,14 @@ async function applyEdit(ctx: Ctx, row: MeetingRow, p: ActionPayload): Promise<v
       ctx,
     );
   }
-  db.updateMeeting(ctx.db, row.id, {
-    last_edit_summary: pending.summary,
-    pending_edit_json: null,
-    pending_edit_ts: null,
-  });
-  db.audit(ctx.db, row.id, p.userId, "edit_applied", {
-    ops: pending.ops.map((o) => o.type),
-    base: pending.baseDraftVersion,
-  });
+  row.last_edit_summary = pending.summary;
+  store.setPendingEdit(row, null, null);
   await closePreview(ctx, row, previewTs, "Applied");
   await refreshCard(ctx, row.id);
 }
 
 /** Show changes (D32): open "Loading…" within the 3 s trigger window, then fill in the diff. Any state. */
-async function showChanges(ctx: Ctx, row: MeetingRow, triggerId: string): Promise<void> {
+async function showChanges(ctx: Ctx, row: Meeting, triggerId: string): Promise<void> {
   const viewId = await openView(triggerId, modal(["Loading…"]), ctx);
   if (!viewId) return;
   let view: object;

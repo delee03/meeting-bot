@@ -26,14 +26,12 @@
     "@slack/types": "^2.14.0",
     "@slack/web-api": "^7.9.0",
     "ai": "^5.0.0",
-    "better-sqlite3": "^12.2.0",
     "diff": "^8.0.2",
     "mammoth": "^1.10.0",
     "zod": "^3.25.76"
   },
   "devDependencies": {
     "@eslint/js": "^9.30.0",
-    "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.16.0",
     "eslint": "^9.30.0",
     "prettier": "^3.8.1",
@@ -43,7 +41,6 @@
   },
   "pnpm": {
     "onlyBuiltDependencies": [
-      "better-sqlite3",
       "esbuild"
     ]
   }
