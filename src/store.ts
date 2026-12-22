@@ -49,7 +49,7 @@ export interface Meeting {
   uploader_id: string;
   channel_id: string;
   thread_ts: string;
-  card_ts: string[];
+  card_ts: string | null;
   state: MeetingState;
   error: string | null;
   ai_canvas_text: string | null;
@@ -84,7 +84,7 @@ export function createMeeting(
   const meeting: Meeting = {
     ...m,
     id: nextId++,
-    card_ts: [],
+    card_ts: null,
     state: "RECEIVED",
     error: null,
     ai_canvas_text: null,

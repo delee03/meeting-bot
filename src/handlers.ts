@@ -1,7 +1,7 @@
 import { errMsg, type Ctx } from "./config.ts";
 import * as store from "./store.ts";
 import type { Meeting } from "./store.ts";
-import { mapPerson, normaliseDraft, validateDraft, type Draft } from "./draft.ts";
+import { normaliseDraft, validateDraft } from "./draft.ts";
 import {
   HEADINGS,
   canvasToText,
@@ -23,7 +23,6 @@ import {
   A,
   cardText,
   changesModal,
-  continuedBlocks,
   modal,
   parseAid,
   previewStatus,
@@ -70,29 +69,15 @@ const closePreview = (
       ).catch(() => undefined)
     : undefined;
 
-/** Re-render the card in place; posts extra messages when it grows, blanks surplus ones. */
+/** Re-render the card in place, or post it the first time. */
 export async function refreshCard(ctx: Ctx, id: number): Promise<void> {
   const m = store.getMeeting(id);
   if (!m) return;
   const outcome = m.draft && m.confirmed_at ? deriveOutcome(m) : undefined;
-  const messages = renderCard(m, outcome);
+  const blocks = renderCard(m, outcome);
   const text = cardText(m);
-  const old = m.card_ts;
-  const next: string[] = [];
-  for (let i = 0; i < Math.max(messages.length, old.length); i++) {
-    const blocks = messages[i];
-    const ts = old[i];
-    if (ts)
-      await updateMessage(
-        m.channel_id,
-        ts,
-        blocks ? text : "(card continued above)",
-        ctx,
-        blocks ?? continuedBlocks(),
-      );
-    next.push(ts ?? (await postInThread(m.channel_id, m.thread_ts, text, ctx, blocks)));
-  }
-  m.card_ts = next;
+  if (m.card_ts) await updateMessage(m.channel_id, m.card_ts, text, ctx, blocks);
+  else m.card_ts = await postInThread(m.channel_id, m.thread_ts, text, ctx, blocks);
 }
 
 // ---- upload and drafting (§8) -----------------------------------------------------------
@@ -177,7 +162,7 @@ async function runDraft(ctx: Ctx, m: Meeting): Promise<void> {
     await reply(
       ctx,
       m,
-      `Draft minutes: ${url}\nEdit summary, decisions and open issues there. Change actions and recipients on the card, or reply in this thread with what to change.`,
+      `Draft minutes: ${url}\nEdit summary, decisions and open issues there. For actions, recipients and meeting details, reply in this thread with what to change.`,
     );
     await refreshCard(ctx, m.id);
   } catch (e) {
@@ -248,33 +233,9 @@ interface ActionPayload {
   actionId: string;
   userId: string;
   value?: string;
-  selectedUser?: string | null;
-  selectedUsers?: string[];
-  selectedDate?: string | null;
   triggerId?: string;
   messageTs?: string;
 }
-
-/** Card/picker edit; writeDraft refuses unless the meeting is still in DRAFT. */
-async function editDraft(
-  ctx: Ctx,
-  row: Meeting,
-  userId: string,
-  fn: (d: Draft) => Draft,
-): Promise<void> {
-  if (!row.draft || !store.writeDraft(row, fn(row.draft)))
-    await ephemeral(ctx, row, userId, "This draft is closed.");
-  await refreshCard(ctx, row.id);
-}
-
-const mapAction = (
-  d: Draft,
-  key: string | null,
-  fn: (a: Draft["actions"][number]) => Draft["actions"][number],
-): Draft => ({
-  ...d,
-  actions: d.actions.map((a) => (a.key === key ? fn(a) : a)),
-});
 
 /** Every action is limited to the uploader (D11, UAT-09). */
 export async function handleAction(ctx: Ctx, p: ActionPayload): Promise<void> {
@@ -289,35 +250,8 @@ export async function handleAction(ctx: Ctx, p: ActionPayload): Promise<void> {
       "Only the person who uploaded the transcript can change these minutes.",
     ));
   }
-  const key = parsed.key;
   try {
     switch (parsed.prefix) {
-      case A.owner:
-        return await editDraft(ctx, row, p.userId, (d) =>
-          mapAction(d, key, (a) => ({ ...a, ownerId: p.selectedUser ?? null })),
-        );
-      case A.due:
-        return await editDraft(ctx, row, p.userId, (d) =>
-          mapAction(d, key, (a) => ({
-            ...a,
-            due: p.selectedDate ?? null,
-            dueHint: p.selectedDate ? null : a.dueHint,
-          })),
-        );
-      case A.del:
-        return await editDraft(ctx, row, p.userId, (d) => ({
-          ...d,
-          actions: d.actions.filter((a) => a.key !== key),
-        }));
-      case A.person:
-        return await editDraft(ctx, row, p.userId, (d) =>
-          mapPerson(d, key!, p.selectedUser ?? null),
-        );
-      case A.extra:
-        return await editDraft(ctx, row, p.userId, (d) => ({
-          ...d,
-          extraRecipients: [...new Set(p.selectedUsers ?? [])],
-        }));
       case A.confirm:
         return await confirm(ctx, row, p);
       case A.cancel:

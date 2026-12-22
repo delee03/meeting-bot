@@ -1,12 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  changesModal,
-  layoutCard,
-  parseAid,
-  renderCard,
-  renderPreview,
-  truncate,
-} from "../src/card.ts";
+import { changesModal, parseAid, renderCard, renderPreview, truncate } from "../src/card.ts";
 import { shouldFail } from "../src/config.ts";
 import type { Meeting } from "../src/store.ts";
 import { decodeText, detectType, isTooShort } from "../src/extract.ts";
@@ -29,15 +22,6 @@ const row = (draft = makeDraft(), over: Partial<Meeting> = {}) =>
 const actionIds = (blocks: unknown) =>
   [...JSON.stringify(blocks).matchAll(/"action_id":"([^"]+)"/g)].map((m) => m[1]);
 
-describe("layoutCard", () => {
-  it("keeps a small card in one message", () => {
-    expect(layoutCard(n(5), n(10), n(3)).map((m) => m.length)).toEqual([18]);
-  });
-  it("moves the body to follow-up messages of at most 50 blocks", () => {
-    expect(layoutCard(n(8), n(120), n(3)).map((m) => m.length)).toEqual([11, 50, 50, 20]);
-  });
-});
-
 describe("renderCard", () => {
   it("hides Confirm while the draft is invalid and shows it once valid", () => {
     expect(actionIds(renderCard(row()))).not.toContain("wf02:confirm:7");
@@ -56,22 +40,44 @@ describe("renderCard", () => {
     });
     const ids = actionIds(renderCard(row(ok)));
     expect(ids).toContain("wf02:confirm:7");
-    expect(ids).toContain("wf02:owner:7:A1");
     expect(JSON.stringify(renderCard(row(ok)))).toContain('"value":"7:3"');
   });
 
-  it("splits a large card into messages of at most 50 blocks", () => {
-    const actions = n(40).map((i) => ({
+  it("is read-only: only Show changes, Cancel and Confirm on a draft", () => {
+    const ok = makeDraft({
+      actions: [
+        {
+          key: "A1",
+          title: "Docs",
+          ownerHint: null,
+          ownerId: "U2",
+          due: "2026-12-24",
+          dueHint: null,
+        },
+      ],
+      extraRecipients: ["U1"],
+    });
+    expect(actionIds(renderCard(row(ok))).sort()).toEqual(
+      ["wf02:cancel:7", "wf02:changes:7", "wf02:confirm:7"].sort(),
+    );
+    const json = JSON.stringify(renderCard(row(ok)));
+    expect(json).not.toMatch(/users_select|datepicker/);
+    expect(json).toContain("reply in this thread");
+  });
+
+  it("marks missing owner and due date and keeps many actions under 50 blocks", () => {
+    const actions = n(60).map((i) => ({
       key: `A${i + 1}`,
-      title: `T${i}`,
+      title: `Task number ${i} with a fairly long title to fill the section text`,
       ownerHint: null,
       ownerId: null,
       due: null,
       dueHint: null,
     }));
-    const msgs = renderCard(row(makeDraft({ actions })));
-    expect(msgs.length).toBeGreaterThan(1);
-    expect(msgs.every((m) => m.length <= 50)).toBe(true);
+    const blocks = renderCard(row(makeDraft({ actions })));
+    expect(blocks.length).toBeLessThanOrEqual(50);
+    expect(JSON.stringify(blocks)).toContain(":warning: owner missing");
+    expect(JSON.stringify(blocks)).toContain(":warning: due date missing");
   });
 
   it("escapes user text so it cannot mention or link", () => {
@@ -108,16 +114,8 @@ describe("changesModal", () => {
 
 describe("misc", () => {
   it("parses action ids", () => {
-    expect(parseAid("wf02:owner:12:A3")).toEqual({
-      prefix: "wf02:owner",
-      meetingId: 12,
-      key: "A3",
-    });
-    expect(parseAid("wf02:retry_draft:7")).toEqual({
-      prefix: "wf02:retry_draft",
-      meetingId: 7,
-      key: null,
-    });
+    expect(parseAid("wf02:apply:12")).toEqual({ prefix: "wf02:apply", meetingId: 12 });
+    expect(parseAid("wf02:retry_draft:7")).toEqual({ prefix: "wf02:retry_draft", meetingId: 7 });
     expect(parseAid("other")).toBeNull();
   });
   it("truncates", () => {

@@ -4,20 +4,13 @@ import type { Meeting, MeetingState } from "./store.ts";
 import { recipientIds, unmappedNames, validateDraft, type Draft, type Narrative } from "./draft.ts";
 import { describeOp, type Op } from "./edit.ts";
 
-// Block Kit: the draft/publish card, the edit preview and the Show changes modal. Builders use a
+// Block Kit: the read-only draft/publish card, the edit preview and the Show changes modal. Builders use a
 // loose block type; Slack calls get KnownBlock[] through `blocks()`.
 
 type Block = { type: string; [k: string]: unknown };
 const blocks = (b: Block[]) => b as unknown as KnownBlock[];
 
-const MAX_BLOCKS = 50;
-
 export const A = {
-  owner: "wf02:owner",
-  due: "wf02:due",
-  del: "wf02:del",
-  person: "wf02:person",
-  extra: "wf02:extra",
   confirm: "wf02:confirm",
   cancel: "wf02:cancel",
   changes: "wf02:changes",
@@ -27,15 +20,12 @@ export const A = {
   retryDraft: "wf02:retry_draft",
 } as const;
 
-/** action_id = `<prefix>:<meetingId>[:<key>]`, unique within a message. */
-const aid = (prefix: string, meetingId: number, key = "") =>
-  `${prefix}:${meetingId}${key ? `:${key}` : ""}`;
+/** action_id = `<prefix>:<meetingId>`, unique within a message. */
+const aid = (prefix: string, meetingId: number) => `${prefix}:${meetingId}`;
 
-export function parseAid(
-  actionId: string,
-): { prefix: string; meetingId: number; key: string | null } | null {
-  const m = /^(wf02:[a-z_]+):(\d+)(?::(.+))?$/.exec(actionId);
-  return m ? { prefix: m[1]!, meetingId: Number(m[2]), key: m[3] ?? null } : null;
+export function parseAid(actionId: string): { prefix: string; meetingId: number } | null {
+  const m = /^(wf02:[a-z_]+):(\d+)$/.exec(actionId);
+  return m ? { prefix: m[1]!, meetingId: Number(m[2]) } : null;
 }
 
 const OUTCOME_LABEL: Partial<Record<MeetingState, string>> = {
@@ -102,17 +92,6 @@ function button(
   };
 }
 
-/**
- * Split a card into messages of at most `max` blocks (§6.4). If it does not fit in one, head +
- * foot go in the first message and the body follows in as many messages as needed.
- */
-export function layoutCard<T>(head: T[], body: T[], foot: T[], max = MAX_BLOCKS): T[][] {
-  if (head.length + body.length + foot.length <= max) return [[...head, ...body, ...foot]];
-  const out: T[][] = [[...head, ...foot].slice(0, max)];
-  for (let i = 0; i < body.length; i += max) out.push(body.slice(i, i + max));
-  return out;
-}
-
 const titleOf = (row: Meeting, d: Draft | null) =>
   d?.meta.title ?? row.file_name ?? "Meeting minutes";
 
@@ -152,77 +131,57 @@ function headBlocks(row: Meeting, d: Draft): Block[] {
   return out;
 }
 
-function actionBlocks(row: Meeting, d: Draft): Block[] {
-  const out: Block[] = [section(`*Actions* (${d.actions.length})`)];
-  if (d.actions.length === 0) out.push(context("No actions. Nothing goes to a List."));
-  for (const a of d.actions) {
-    const hints: string[] = [];
-    if (a.ownerHint) hints.push(`owner said: ${esc(a.ownerHint)}`);
-    if (a.dueHint) hints.push(`due said: ${esc(a.dueHint)}`);
-    if (!a.ownerId) hints.push(":warning: owner missing");
-    if (!a.due) hints.push(":warning: due date missing");
-    out.push(
-      section(
-        `*${a.key}* ${esc(a.title)}${hints.length ? `\n_${hints.join(" · ")}_` : ""}`,
-        button("Delete", aid(A.del, row.id, a.key), a.key, "danger", [
-          "Delete action?",
-          truncate(a.title, 280),
-          "Delete",
-        ]),
-      ),
-      actions(
-        [
-          {
-            type: "users_select",
-            action_id: aid(A.owner, row.id, a.key),
-            placeholder: plain("Owner"),
-            ...(a.ownerId ? { initial_user: a.ownerId } : {}),
-          },
-          {
-            type: "datepicker",
-            action_id: aid(A.due, row.id, a.key),
-            placeholder: plain("Due date"),
-            ...(a.due ? { initial_date: a.due } : {}),
-          },
-        ],
-        `act:${a.key}`,
-      ),
-    );
+/** Sections of at most ~3000 chars from lines, so a long list stays in a few blocks. */
+function linesToSections(lines: string[]): Block[] {
+  const out: Block[] = [];
+  let chunk = "";
+  for (const l of lines) {
+    if (chunk && chunk.length + l.length + 1 > 2900) {
+      out.push(section(chunk));
+      chunk = "";
+    }
+    chunk += (chunk ? "\n" : "") + truncate(l, 2900);
   }
+  if (chunk) out.push(section(chunk));
   return out;
 }
 
-function recipientBlocks(row: Meeting, d: Draft): Block[] {
-  const out: Block[] = [divider(), section("*Recipients*")];
-  for (const p of d.people) {
-    out.push({
-      ...section(`${esc(p.name)} _(${p.source})_`, {
-        type: "users_select",
-        action_id: aid(A.person, row.id, p.key),
-        placeholder: plain("Slack user"),
-        ...(p.userId ? { initial_user: p.userId } : {}),
-      }),
-      block_id: `person:${p.key}`,
-    });
-  }
-  out.push({
-    ...section("*Additional recipients*", {
-      type: "multi_users_select",
-      action_id: aid(A.extra, row.id),
-      placeholder: plain("Add people"),
-      ...(d.extraRecipients.length ? { initial_users: d.extraRecipients } : {}),
-    }),
-    block_id: "extra",
+function actionBlocks(d: Draft): Block[] {
+  const out: Block[] = [section(`*Actions* (${d.actions.length})`)];
+  if (d.actions.length === 0) out.push(context("No actions. Nothing goes to a List."));
+  const lines = d.actions.map((a) => {
+    const owner = a.ownerId
+      ? `<@${a.ownerId}>`
+      : `:warning: owner missing${a.ownerHint ? ` (said: ${esc(a.ownerHint)})` : ""}`;
+    const due =
+      a.due ?? `:warning: due date missing${a.dueHint ? ` (said: ${esc(a.dueHint)})` : ""}`;
+    return `*${a.key}* ${esc(a.title)} · ${owner} · ${due}`;
   });
+  return [...out, ...linesToSections(lines)];
+}
+
+function recipientBlocks(d: Draft): Block[] {
+  const lines = d.people.map(
+    (p) => `${esc(p.name)} _(${p.source})_ → ${p.userId ? `<@${p.userId}>` : ":warning: no DM"}`,
+  );
+  if (d.extraRecipients.length)
+    lines.push(`Also: ${d.extraRecipients.map((u) => `<@${u}>`).join(", ")}`);
   const noDm = unmappedNames(d);
-  out.push(
+  return [
+    divider(),
+    section("*Recipients*"),
+    ...linesToSections(lines),
     context(
       `${d.people.filter((p) => p.userId).length} mapped / ${d.people.length} named · ${recipientIds(d).length} recipients` +
         (noDm.length ? ` · no DM: ${esc(noDm.join(", "))}` : ""),
     ),
-  );
-  return out;
+  ];
 }
+
+const EDIT_HINT =
+  ":pencil2: Edit summary, decisions and open issues in the canvas. For actions, recipients and " +
+  "meeting details, reply in this thread, e.g. _assign action A2 to @Lan, due 2026-12-30_ or " +
+  "_add @Hoa as recipient_.";
 
 function draftFoot(row: Meeting, d: Draft): Block[] {
   const v = validateDraft(d, { pendingEdit: row.pending_edit !== null });
@@ -303,40 +262,38 @@ function publishBlocks(row: Meeting, d: Draft, o: Outcome): Block[] {
   return out;
 }
 
-/** The card as one or more messages (§6.4). `outcome` is given once the meeting is confirmed. */
-export function renderCard(row: Meeting, outcome?: Outcome): KnownBlock[][] {
+/**
+ * The read-only card (§6.4, D18). Edits go through the canvas or a thread reply.
+ * `outcome` is given once the meeting is confirmed.
+ */
+export function renderCard(row: Meeting, outcome?: Outcome): KnownBlock[] {
   const draft = row.draft;
-  let msgs: Block[][];
   if (row.state === "DRAFT" && draft) {
-    msgs = layoutCard(
-      headBlocks(row, draft),
-      [...actionBlocks(row, draft), ...recipientBlocks(row, draft)],
-      draftFoot(row, draft),
-    );
-  } else if (draft && outcome) {
-    msgs = [publishBlocks(row, draft, outcome)];
-  } else if (row.state === "CANCELLED") {
-    msgs = [[section(`*${esc(titleOf(row, draft))}*: cancelled. The draft canvas was deleted.`)]];
-  } else if (row.state === "DRAFT_FAILED") {
-    msgs = [
-      [
-        section(`:x: Drafting failed: ${esc(row.error ?? "unknown error")}`),
-        actions([button("Retry", aid(A.retryDraft, row.id), String(row.id), "primary")]),
-      ],
-    ];
-  } else if (row.state === "REJECTED") {
-    msgs = [[section(`:x: ${esc(row.error ?? "File rejected.")}`)]];
-  } else {
-    msgs = [[section("Working…")]];
+    return blocks([
+      ...headBlocks(row, draft),
+      ...actionBlocks(draft),
+      ...recipientBlocks(draft),
+      context(EDIT_HINT),
+      ...draftFoot(row, draft),
+    ]);
   }
-  return msgs.map(blocks);
+  if (draft && outcome) return blocks(publishBlocks(row, draft, outcome));
+  if (row.state === "CANCELLED")
+    return blocks([
+      section(`*${esc(titleOf(row, draft))}*: cancelled. The draft canvas was deleted.`),
+    ]);
+  if (row.state === "DRAFT_FAILED")
+    return blocks([
+      section(`:x: Drafting failed: ${esc(row.error ?? "unknown error")}`),
+      actions([button("Retry", aid(A.retryDraft, row.id), String(row.id), "primary")]),
+    ]);
+  if (row.state === "REJECTED")
+    return blocks([section(`:x: ${esc(row.error ?? "File rejected.")}`)]);
+  return blocks([section("Working…")]);
 }
 
 export const cardText = (row: Meeting) =>
   `${titleOf(row, row.draft)}: ${OUTCOME_LABEL[row.state] ?? row.state}`;
-
-/** Placeholder for card messages no longer needed after the card shrinks. */
-export const continuedBlocks = () => blocks([context("(card continued above)")]);
 
 function diffLinesOf(before: string, after: string): string[] {
   const lines: string[] = [];

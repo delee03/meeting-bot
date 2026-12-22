@@ -25,9 +25,6 @@ interface BlockActionBody {
 interface ActionElement {
   action_id: string;
   value?: string;
-  selected_user?: string | null;
-  selected_users?: string[];
-  selected_date?: string | null;
 }
 
 async function main() {
@@ -78,9 +75,6 @@ async function main() {
       actionId: a.action_id,
       userId: b.user.id,
       value: a.value,
-      selectedUser: a.selected_user,
-      selectedUsers: a.selected_users,
-      selectedDate: a.selected_date,
       triggerId: b.trigger_id,
       messageTs: b.message?.ts ?? b.container?.message_ts,
     }).catch((e) => log.error("action handler failed", errMsg(e)));
