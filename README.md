@@ -6,14 +6,36 @@ with actions tracked in a Slack List. Starts at BRD STEP-02 (no Teams integratio
 Flow: a user uploads a `.txt`, `.md` or `.docx` transcript in a DM to the bot. The bot downloads it,
 an LLM (Sonnet 5.5 through LiteLLM) drafts the minutes, and the bot creates a draft canvas
 (summary, decisions, open issues) plus a Block Kit card (actions, owners, due dates, recipients).
-The uploader edits the canvas directly, uses the card pickers, or replies in the thread with a
-plain-text instruction (preview, then Apply or Discard). Confirm & publish locks the canvas, writes
+The card is read-only. The uploader edits the narrative in the canvas and changes actions,
+recipients and meeting details by replying in the thread with a plain-text instruction (preview,
+then Apply or Discard). Confirm & publish locks the canvas, writes
 the Details and Actions blocks into it, DMs the recipients, creates one Slack List with the actions
 and DMs each assignee.
 
 > **Slack Canvas and Lists API calls are unverified.** Every Slack call is a small function in
 > `src/slack-api.ts`. Run the M0 spikes below with real tokens before relying on anything else, and
 > fix that file from what the spikes print.
+
+## Unverified Slack calls (M0)
+
+These go through `callLogged` in `src/slack-api.ts`, which logs one line per call:
+`unverified: <method> {"request":…,"response":…}` (or `"error"` and `"data"` on failure). Strings
+over 500 chars and lines over 4000 chars are cut; keys named like token/secret/authorization are
+redacted. The code reads the response field named below directly, with no fallbacks.
+
+| Call                                     | Used for                            | Field read                                                  |
+| ---------------------------------------- | ----------------------------------- | ----------------------------------------------------------- |
+| `canvases.create`                        | draft canvas                        | `canvas_id`                                                 |
+| `canvases.delete`                        | Cancel                              | none                                                        |
+| `canvases.edit` (rename, insert/replace) | title, Details and Actions sections | none                                                        |
+| `canvases.sections.lookup`               | find a section by h2 heading        | `sections[0].id`                                            |
+| `canvases.access.set`                    | lock the canvas (uploader read)     | none                                                        |
+| `files.info` on a canvas or List         | permalink, title, download URL      | `file.permalink`, `file.title`, `file.url_private_download` |
+| canvas download (fetch, not apiCall)     | canvas read-back                    | body, logged as `unverified: canvas download`               |
+| `slackLists.create`                      | action List                         | `list_id`, `list_metadata.schema[].{key,id}`                |
+| `slackLists.items.create`                | one item per action                 | `item.id`                                                   |
+
+Send the `unverified:` lines from an e2e run along with the results.
 
 ## Requirements
 
@@ -98,8 +120,11 @@ directory's `plan.md` §13. Short form:
    appear in the thread.
 2. Check the card: title, date 2026-12-21, host Minh Tran, actions for Hoa, Lan, Duc and the
    ownerless "notify support". Confirm is missing because actions lack owners.
-3. Map names to users with the recipient pickers (owners fill in for matching names). Delete
-   "notify support"; change a due date.
+3. The card is read-only: actions list with ":warning: owner missing / due date missing", recipients
+   list (name → user or "no DM"), and a hint to edit in the canvas or reply in the thread. Reply
+   `Minh is <@U1>, Lan is <@U2>, Hoa is <@U2>, Duc is <@U3>` → preview → Apply (owners fill in for
+   matching names). Reply `delete "notify support", set the release notes due date to 2026-12-31`
+   → Apply. Reply `add <@U4> as recipient` → Apply, then `remove <@U4>` → Apply.
 4. Edit a decision in the canvas; _Show changes_ shows only that edit.
 5. Reply in the thread: `Add an action for <@U3> to prepare the QA test plan by Dec 29` → preview →
    Apply. Reply `Assign the load test to Thanh` → listed as not applied → Discard.
@@ -124,7 +149,7 @@ src/extract.ts     file type detection, txt/md/docx text extraction
 src/draft.ts       draft model, normalisation, name mapping, Confirm validation
 src/canvas.ts      canvas markdown (narrative, Details, Actions) and read-back parsing
 src/edit.ts        thread-reply edit: LLM plan, op validation, apply, preview lines
-src/card.ts        Block Kit: card, edit preview, Show changes modal
+src/card.ts        Block Kit: read-only card, edit preview, Show changes modal
 src/handlers.ts    upload + drafting, thread reply, block actions, card refresh
 src/publish.ts     publish pipeline, List columns/items, DMs, derived outcome
 scripts/           M0 spikes and draft-cli
