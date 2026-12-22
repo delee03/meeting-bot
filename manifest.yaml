@@ -17,11 +17,11 @@ oauth_config:
       - im:history
       - im:write
       - files:read
-      - users:read
       - canvases:write
       - canvases:read
       - lists:write
       - lists:read
+      - reactions:write
 settings:
   event_subscriptions:
     bot_events:

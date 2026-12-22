@@ -47,7 +47,10 @@ Send the `unverified:` lines from an e2e run along with the results.
 ## Setup
 
 1. Create the app: <https://api.slack.com/apps> → _Create New App_ → _From a manifest_ → paste
-   `manifest.yaml`. Install it to the workspace.
+   `manifest.yaml`. Install it to the workspace. Bot scopes: `chat:write`, `im:history`, `im:write`,
+   `files:read`, `canvases:write`, `canvases:read`, `lists:write`, `lists:read` and `reactions:write`
+   (the :eyes: reaction on messages being worked on). An app installed before `reactions:write` was
+   added needs a reinstall.
 2. Tokens:
    - _OAuth & Permissions_ → Bot User OAuth Token (`xoxb-…`) → `SLACK_BOT_TOKEN`
    - _Basic Information_ → App-Level Tokens → create one with `connections:write` (`xapp-…`)
