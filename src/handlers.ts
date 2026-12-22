@@ -32,6 +32,7 @@ import {
 } from "./card.ts";
 import { deriveOutcome, retryPublish, runPublish } from "./publish.ts";
 import {
+  addReaction,
   createCanvas,
   deleteCanvas,
   downloadFile,
@@ -41,6 +42,7 @@ import {
   postEphemeral,
   postInThread,
   readCanvas,
+  removeReaction,
   updateMessage,
   updateView,
   upsertSection,
@@ -60,6 +62,16 @@ const reply = (ctx: Ctx, row: Pick<Meeting, "channel_id" | "thread_ts">, text: s
 
 const ephemeral = (ctx: Ctx, row: Meeting, userId: string, text: string) =>
   postEphemeral(row.channel_id, userId, row.thread_ts, text, ctx).catch(() => undefined);
+
+/** Shown on a user's message while the bot works on it. */
+const RECEIVED_REACTION = "eyes";
+
+/** Adds the reaction; returns its remover. Neither step throws (failures are logged). */
+async function react(ctx: Ctx, channel: string, ts: string): Promise<() => Promise<void>> {
+  const warn = (e: unknown) => ctx.log.warn("reaction failed", { channel, ts, error: errMsg(e) });
+  await addReaction(channel, ts, RECEIVED_REACTION, ctx).catch(warn);
+  return () => removeReaction(channel, ts, RECEIVED_REACTION, ctx).catch(warn);
+}
 
 /** Replace a preview message with its final status; the preview may already be gone. */
 const closePreview = (
@@ -171,22 +183,39 @@ export async function handleUpload(ctx: Ctx, ev: UploadEvent): Promise<void> {
   });
   if (!m) {
     if (ev.retryNum) return; // Slack redelivery of the same event: stay silent.
-    const prev = store.getByFileId(file.id);
-    const link = prev
-      ? await getPermalink(prev.channel_id, prev.thread_ts, ctx).catch(() => null)
-      : null;
-    await reply(ctx, thread, `Already processed${link ? `, see ${link}` : ""}.`);
+    const unreact = await react(ctx, ev.channel, ev.ts);
+    try {
+      const prev = store.getByFileId(file.id);
+      const link = prev
+        ? await getPermalink(prev.channel_id, prev.thread_ts, ctx).catch(() => null)
+        : null;
+      await reply(ctx, thread, `Already processed${link ? `, see ${link}` : ""}.`);
+    } finally {
+      await unreact();
+    }
     return;
   }
-  const ts = await postInThread(ev.channel, ev.ts, WORKING, ctx, [
-    statusBlock({ stage: "Reading file", startedAt: Date.now(), sentAt: 0 }, Date.now()),
-  ]);
-  void runDraft(ctx, m, ts);
+  const unreact = await react(ctx, ev.channel, ev.ts);
+  let ts: string;
+  try {
+    ts = await postInThread(ev.channel, ev.ts, WORKING, ctx, [
+      statusBlock({ stage: "Reading file", startedAt: Date.now(), sentAt: 0 }, Date.now()),
+    ]);
+  } catch (e) {
+    await unreact();
+    throw e;
+  }
+  void runDraft(ctx, m, ts, unreact);
 }
 
 /** RECEIVED/DRAFT_FAILED → EXTRACTING → DRAFTING → DRAFT (§2). */
-async function runDraft(ctx: Ctx, m: Meeting, ackTs?: string): Promise<void> {
-  if (!store.transition(m, ["RECEIVED", "DRAFT_FAILED"], "EXTRACTING")) return;
+async function runDraft(
+  ctx: Ctx,
+  m: Meeting,
+  ackTs?: string,
+  unreact?: () => Promise<void>,
+): Promise<void> {
+  if (!store.transition(m, ["RECEIVED", "DRAFT_FAILED"], "EXTRACTING")) return unreact?.();
   const reject = async (message: string) => {
     store.transition(m, ["EXTRACTING"], "REJECTED", message);
     await clearStatus(ctx, m);
@@ -244,6 +273,7 @@ async function runDraft(ctx: Ctx, m: Meeting, ackTs?: string): Promise<void> {
   } finally {
     // Early returns (state changed underneath): drop any footer still showing.
     if (await clearStatus(ctx, m)) await refreshCard(ctx, m.id).catch(() => undefined);
+    await unreact?.();
   }
 }
 
@@ -261,6 +291,15 @@ interface ReplyEvent {
 export async function handleThreadReply(ctx: Ctx, ev: ReplyEvent): Promise<void> {
   const row = store.getByThread(ev.channel, ev.thread_ts);
   if (!row || row.uploader_id !== ev.user || !store.acceptReply(row, ev.ts)) return;
+  const unreact = await react(ctx, ev.channel, ev.ts);
+  try {
+    await runEdit(ctx, row, ev);
+  } finally {
+    await unreact();
+  }
+}
+
+async function runEdit(ctx: Ctx, row: Meeting, ev: ReplyEvent): Promise<void> {
   if (ev.hasFiles)
     return void (await reply(
       ctx,

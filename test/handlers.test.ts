@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import * as store from "../src/store.ts";
-import { handleAction } from "../src/handlers.ts";
+import { handleAction, handleThreadReply } from "../src/handlers.ts";
 import { retryPublish, runPublish } from "../src/publish.ts";
 import type { Ctx } from "../src/config.ts";
 import type { PendingEdit } from "../src/edit.ts";
@@ -13,6 +13,7 @@ const CANVAS = "## Summary\n\nhello\n\n## Decisions\n\n- d\n\n## Open issues\n\n
 // Fake Slack client: records method names, answers with minimal responses.
 let calls: string[] = [];
 let failCanvasEdit = false;
+let failReaction = false;
 let listResponse: { list_metadata?: unknown } = {};
 let n = 100;
 
@@ -31,6 +32,10 @@ const answer = (name: string): unknown => {
   if (name === "canvases.edit" && failCanvasEdit) throw new Error("canvas_edit_failed");
   if (name === "slackLists.create") return { list_id: `L${n++}`, ...listResponse };
   if (name === "slackLists.items.create") return {};
+  if (name === "reactions.remove" && failReaction)
+    throw new Error("An API error occurred: no_reaction");
+  if (name === "reactions.add" && failReaction)
+    throw new Error("An API error occurred: ratelimited");
   return { ok: true, ts: String(++n) };
 };
 
@@ -167,5 +172,42 @@ describe("List create without list_metadata (S3)", () => {
     expect(must(m.items[0]).status).toBe("created");
     expect(must(m.items[0]).item_id).toBeNull();
     expect(calls.filter((c) => c === "slackLists.items.create")).toHaveLength(1);
+  });
+});
+
+describe("received reaction", () => {
+  const replyTo = (m: store.Meeting, ts: string) =>
+    handleThreadReply(ctx, {
+      channel: m.channel_id,
+      user: "U1",
+      ts,
+      thread_ts: m.thread_ts,
+      text: "x",
+      hasFiles: true,
+    });
+
+  it("is added on a thread reply and removed after the bot replies", async () => {
+    await replyTo(inDraft("FR1"), "9.1");
+    expect(calls).toEqual(["reactions.add", "chat.postMessage", "reactions.remove"]);
+  });
+
+  it("never fails the reply when the reaction calls fail", async () => {
+    failReaction = true;
+    await replyTo(inDraft("FR2"), "9.2");
+    failReaction = false;
+    expect(calls).toEqual(["reactions.add", "chat.postMessage", "reactions.remove"]);
+  });
+
+  it("is not added for ignored replies", async () => {
+    const m = inDraft("FR3");
+    await handleThreadReply(ctx, {
+      channel: m.channel_id,
+      user: "U2",
+      ts: "9.3",
+      thread_ts: m.thread_ts,
+      text: "x",
+      hasFiles: false,
+    });
+    expect(calls).toEqual([]);
   });
 });
