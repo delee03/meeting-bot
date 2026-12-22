@@ -1,3 +1,4 @@
+import type { View } from "@slack/types";
 import { errMsg, type Ctx } from "./config.ts";
 import * as store from "./store.ts";
 import type { Meeting } from "./store.ts";
@@ -197,9 +198,10 @@ export async function handleThreadReply(ctx: Ctx, ev: ReplyEvent): Promise<void>
     return void (await reply(ctx, row, "Still working on your previous edit."));
   try {
     // Read the version with the draft: the edit is planned against this pair.
-    const draft = row.draft!;
+    const { draft, canvas_id: canvasId } = row;
+    if (!draft || !canvasId) throw new Error("draft or canvas missing");
     const base = row.draft_version;
-    const narrative = narrativeOf((await readCanvas(row.canvas_id!, ctx)).raw);
+    const narrative = narrativeOf((await readCanvas(canvasId, ctx)).raw);
     const edit = await planEdit(ctx.cfg, draft, narrative, ev.text);
     const sectionHashes: Partial<Record<NarrativeSection, string>> = {};
     for (const op of edit.ops)
@@ -342,11 +344,12 @@ async function applyEdit(ctx: Ctx, row: Meeting, p: ActionPayload): Promise<void
   try {
     if (row.draft_version !== pending.baseDraftVersion)
       return await refuse("the draft changed, reply again");
-    const draft = row.draft!;
+    const { draft, canvas_id: canvasId } = row;
+    if (!draft || !canvasId) throw new Error("draft or canvas missing");
     const { draft: next, sections } = applyOps(draft, pending.ops);
     try {
       if (sections.length) {
-        const now = narrativeOf((await readCanvas(row.canvas_id!, ctx)).raw);
+        const now = narrativeOf((await readCanvas(canvasId, ctx)).raw);
         if (
           sections.some((s) => pending.sectionHashes[s.section] !== sectionHash(now[s.section]))
         ) {
@@ -356,7 +359,7 @@ async function applyEdit(ctx: Ctx, row: Meeting, p: ActionPayload): Promise<void
       // Canvas first, then card data, so a failed canvas write leaves the card unchanged.
       for (const s of sections) {
         await upsertSection(
-          row.canvas_id!,
+          canvasId,
           HEADINGS[s.section],
           renderSection(s.section, s.markdown),
           "required",
@@ -382,7 +385,7 @@ async function applyEdit(ctx: Ctx, row: Meeting, p: ActionPayload): Promise<void
 async function showChanges(ctx: Ctx, row: Meeting, triggerId: string): Promise<void> {
   const viewId = await openView(triggerId, modal(["Loading…"]), ctx);
   if (!viewId) return;
-  let view: object;
+  let view: View;
   try {
     if (!row.canvas_id || !row.ai_canvas_text) throw new Error("no canvas baseline");
     view = changesModal(

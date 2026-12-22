@@ -8,7 +8,7 @@
  * Pauses (TTY only) let you edit the canvas as U1 and check access as U1/U2/U4 in the Slack client.
  * Record the findings in api-facts.md in the run dir.
  */
-import { arg, call, client, download, pause } from "./spike-common.ts";
+import { arg, call, client, download, pause, str } from "./spike-common.ts";
 
 const { web, token } = client();
 const uploader = arg("uploader");
@@ -20,11 +20,11 @@ const SAMPLE = `## Summary\n\nSpike canvas. *Bold* and a mention ![](@${uploader
 async function readBack(id: string, label: string) {
   console.log(`\n##### read-back: ${label}`);
   const info = await call(web, "files.info", { file: id });
-  const f = (info?.file ?? {}) as Record<string, string>;
+  const dl = str(info, "file", "url_private_download");
   console.log(
-    `permalink=${f.permalink} url_private_download=${f.url_private_download ? "yes" : "no"} filetype=${f.filetype}`,
+    `permalink=${str(info, "file", "permalink")} url_private_download=${dl ? "yes" : "no"} filetype=${str(info, "file", "filetype")}`,
   );
-  const url = f.url_private_download ?? f.url_private;
+  const url = dl ?? str(info, "file", "url_private");
   if (url) await download(url, token);
 }
 
@@ -32,13 +32,13 @@ const created = await call(web, "canvases.create", {
   title: "WF02 spike canvas",
   document_content: md(SAMPLE),
 });
-const canvasId = (created?.canvas_id ?? created?.id) as string | undefined;
+const canvasId = str(created, "canvas_id") ?? str(created, "id");
 if (!canvasId) throw new Error("no canvas_id in canvases.create response; stop");
 
 const open = await call(web, "conversations.open", { users: uploader });
-const dm = arg("dm") ?? (open?.channel as { id?: string } | undefined)?.id ?? "";
+const dm = arg("dm") ?? str(open, "channel", "id") ?? "";
 const info0 = await call(web, "files.info", { file: canvasId });
-const permalink = ((info0?.file ?? {}) as { permalink?: string }).permalink;
+const permalink = str(info0, "file", "permalink");
 if (dm) await call(web, "chat.postMessage", { channel: dm, text: `Spike canvas: ${permalink}` });
 
 await readBack(canvasId, "right after create");
@@ -85,7 +85,7 @@ const dec = await call(web, "canvases.sections.lookup", {
   canvas_id: canvasId,
   criteria: { section_types: ["h2"], contains_text: "Decisions" },
 });
-const decId = ((dec?.sections ?? []) as { id: string }[])[0]?.id;
+const decId = str(dec, "sections", "0", "id");
 if (decId) {
   await call(web, "canvases.edit", {
     canvas_id: canvasId,

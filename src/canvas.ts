@@ -3,7 +3,7 @@ import type { Draft, DraftAction, Narrative } from "./draft.ts";
 // Canvas markdown the bot writes, and parsing of the live canvas read-back.
 
 export type SectionId = keyof Narrative | "details" | "actions";
-const NARRATIVE: (keyof Narrative)[] = ["summary", "decisions", "openIssues"];
+export const NARRATIVE: (keyof Narrative)[] = ["summary", "decisions", "openIssues"];
 
 export const HEADINGS: Record<SectionId, string> = {
   summary: "Tóm tắt",
@@ -12,6 +12,7 @@ export const HEADINGS: Record<SectionId, string> = {
   details: "Thông tin cuộc họp",
   actions: "Công việc",
 };
+const SECTION_IDS: SectionId[] = [...NARRATIVE, "details", "actions"];
 
 const L = {
   date: "Ngày",
@@ -111,9 +112,7 @@ const norm = (s: string) => s.normalize("NFC").replace(/[*_`]/g, "").trim().toLo
 /** Map a heading text to a known (Vietnamese) section. */
 export function matchHeading(text: string): SectionId | null {
   const t = norm(text);
-  for (const [id, h] of Object.entries(HEADINGS) as [SectionId, string][])
-    if (norm(h) === t) return id;
-  return null;
+  return SECTION_IDS.find((id) => norm(HEADINGS[id]) === t) ?? null;
 }
 
 /**
@@ -125,11 +124,11 @@ export function parseCanvas(raw: string): Partial<Record<SectionId, string>> {
   let current: SectionId | null = null;
   for (const line of canvasToText(raw).split("\n")) {
     const m = /^#{1,3}\s+(.+?)\s*#*\s*$/.exec(line);
-    const id = m ? matchHeading(m[1]!) : null;
+    const id = m?.[1] ? matchHeading(m[1]) : null;
     if (id && !sections[id]) {
       current = id;
       sections[id] = [];
-    } else if (current) sections[current]!.push(line);
+    } else if (current) sections[current]?.push(line);
   }
   return Object.fromEntries(
     Object.entries(sections).map(([id, lines]) => [id, lines.join("\n").trim()]),

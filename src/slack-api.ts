@@ -1,9 +1,11 @@
-import type { KnownBlock } from "@slack/types";
-import { WebClient } from "@slack/web-api";
+import type { KnownBlock, View } from "@slack/types";
+import { WebClient, type WebAPICallResult } from "@slack/web-api";
+import { z } from "zod";
 
 // Canvas and Lists request/response shapes are unverified until the M0 spikes
 // (scripts/spike-*.ts). Those calls go through callLogged, which logs the raw request and
-// response as one line tagged `unverified: <method>`. The response is used as returned.
+// response as one line tagged `unverified: <method>`. The response is the source of truth: only the
+// fields we use are parsed (`parseFields`), and a mismatch throws next to the logged raw response.
 
 const SLACK_API_TIMEOUT_MS = 10_000;
 const MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
@@ -31,21 +33,36 @@ function logUnverified(deps: SlackDeps, method: string, request: unknown, result
   deps.log?.info(`unverified: ${method} ${logJson({ request, ...result })}`);
 }
 
+type ApiArgs = NonNullable<Parameters<WebClient["apiCall"]>[1]>;
+
 /** client.apiCall for calls whose shape is unverified (M0): logs request and response or error. */
 export async function callLogged(
   method: string,
-  args: Record<string, unknown>,
+  args: ApiArgs,
   deps: SlackDeps,
-): Promise<Record<string, unknown>> {
+): Promise<WebAPICallResult> {
   try {
-    const r = (await deps.client.apiCall(method, args)) as Record<string, unknown>;
+    const r = await deps.client.apiCall(method, args);
     logUnverified(deps, method, args, { response: r });
     return r;
   } catch (e) {
-    const err = e as { message?: string; data?: unknown };
-    logUnverified(deps, method, args, { error: err.message ?? String(e), data: err.data });
+    logUnverified(deps, method, args, {
+      error: e instanceof Error ? e.message : String(e),
+      data: e instanceof Error && "data" in e ? e.data : undefined,
+    });
     throw e;
   }
+}
+
+/** The fields we read from an unverified response; throws if they are not there (raw is logged). */
+function parseFields<S extends z.ZodTypeAny>(
+  method: string,
+  schema: S,
+  r: WebAPICallResult,
+): z.infer<S> {
+  const p = schema.safeParse(r);
+  if (!p.success) throw new Error(`unexpected ${method} response: ${p.error.message}`);
+  return p.data;
 }
 
 export function createSlackClient(token: string): WebClient {
@@ -67,7 +84,8 @@ export async function postInThread(
     text,
     ...(blocks ? { blocks } : {}),
   });
-  return r.ts as string;
+  if (!r.ts) throw new Error("chat.postMessage returned no ts");
+  return r.ts;
 }
 
 export async function updateMessage(
@@ -107,20 +125,21 @@ export async function sendDm(userId: string, text: string, deps: SlackDeps): Pro
     text,
     unfurl_links: false,
   });
-  return r.ts as string;
+  if (!r.ts) throw new Error("chat.postMessage returned no ts");
+  return r.ts;
 }
 
 export async function openView(
   triggerId: string,
-  view: object,
+  view: View,
   deps: SlackDeps,
 ): Promise<string | null> {
-  const r = await deps.client.views.open({ trigger_id: triggerId, view: view as never });
+  const r = await deps.client.views.open({ trigger_id: triggerId, view });
   return r.view?.id ?? null;
 }
 
-export async function updateView(viewId: string, view: object, deps: SlackDeps): Promise<void> {
-  await deps.client.views.update({ view_id: viewId, view: view as never });
+export async function updateView(viewId: string, view: View, deps: SlackDeps): Promise<void> {
+  await deps.client.views.update({ view_id: viewId, view });
 }
 
 interface FileInfo {
@@ -137,19 +156,32 @@ export async function fileInfo(
   deps: SlackDeps,
   unverified = false,
 ): Promise<FileInfo> {
-  const r = unverified
-    ? await callLogged("files.info", { file: fileId }, deps)
-    : await deps.client.files.info({ file: fileId });
-  const f = (r.file ?? {}) as Record<string, unknown>;
-  const s = (k: string) => (typeof f[k] === "string" ? (f[k] as string) : null);
+  const f = unverified
+    ? parseFields(
+        "files.info",
+        FilesInfoFields,
+        await callLogged("files.info", { file: fileId }, deps),
+      ).file
+    : (await deps.client.files.info({ file: fileId })).file;
   return {
-    name: s("name"),
-    title: s("title"),
-    filetype: s("filetype"),
-    permalink: s("permalink"),
-    url: s("url_private_download"),
+    name: f?.name ?? null,
+    title: f?.title ?? null,
+    filetype: f?.filetype ?? null,
+    permalink: f?.permalink ?? null,
+    url: f?.url_private_download ?? null,
   };
 }
+
+const optString = z.string().nullish();
+const FilesInfoFields = z.object({
+  file: z.object({
+    name: optString,
+    title: optString,
+    filetype: optString,
+    permalink: optString,
+    url_private_download: optString,
+  }),
+});
 
 export async function downloadFile(url: string, deps: SlackDeps): Promise<Buffer> {
   const host = new URL(url).hostname;
@@ -183,9 +215,7 @@ export async function createCanvas(
   deps: SlackDeps,
 ): Promise<string> {
   const r = await callLogged("canvases.create", { title, document_content: md(markdown) }, deps);
-  const id = r.canvas_id;
-  if (typeof id !== "string") throw new Error("unexpected response: missing canvas_id");
-  return id;
+  return parseFields("canvases.create", z.object({ canvas_id: z.string() }), r).canvas_id;
 }
 
 export async function deleteCanvas(canvasId: string, deps: SlackDeps): Promise<void> {
@@ -214,8 +244,12 @@ async function findHeading(
     { canvas_id: canvasId, criteria: { section_types: ["h2"], contains_text: heading } },
     deps,
   );
-  const id = (r.sections as { id: string }[] | undefined)?.[0]?.id;
-  return typeof id === "string" ? id : null;
+  const { sections } = parseFields(
+    "canvases.sections.lookup",
+    z.object({ sections: z.array(z.object({ id: z.string() })) }),
+    r,
+  );
+  return sections[0]?.id ?? null;
 }
 
 /**
@@ -268,20 +302,29 @@ export async function createList(
   description: string,
   columns: ListColumn[],
   deps: SlackDeps,
-): Promise<{ listId: string; response: Record<string, unknown> }> {
+): Promise<{ listId: string; response: WebAPICallResult }> {
   const r = await callLogged(
     "slackLists.create",
     { name, description_blocks: [richText(description)], schema: columns },
     deps,
   );
-  const listId = r.list_id;
-  if (typeof listId !== "string") throw new Error("unexpected response: missing list_id");
+  const { list_id: listId } = parseFields(
+    "slackLists.create",
+    z.object({ list_id: z.string() }),
+    r,
+  );
   return { listId, response: r };
 }
 
 /** Column key → column ID from a slackLists.create response. Throws if the shape differs. */
-export function listColumnIds(r: Record<string, unknown>): Record<string, string> {
-  const schema = (r.list_metadata as { schema: { id: string; key: string }[] }).schema;
+export function listColumnIds(r: WebAPICallResult): Record<string, string> {
+  const { schema } = parseFields(
+    "slackLists.create",
+    z.object({
+      list_metadata: z.object({ schema: z.array(z.object({ id: z.string(), key: z.string() })) }),
+    }),
+    r,
+  ).list_metadata;
   const columnIds: Record<string, string> = {};
   for (const c of schema) columnIds[c.key] = c.id;
   return columnIds;
@@ -301,7 +344,7 @@ function richText(text: string) {
   };
 }
 
-export function listField(columnId: string, v: FieldValue): Record<string, unknown> {
+export function listField(columnId: string, v: FieldValue) {
   if ("text" in v) return { column_id: columnId, rich_text: [richText(v.text)] };
   if ("user" in v) return { column_id: columnId, user: [v.user] };
   if ("date" in v) return { column_id: columnId, date: [v.date] };
@@ -311,7 +354,7 @@ export function listField(columnId: string, v: FieldValue): Record<string, unkno
 
 export async function createListItem(
   listId: string,
-  fields: Record<string, unknown>[],
+  fields: ReturnType<typeof listField>[],
   deps: SlackDeps,
 ): Promise<string | null> {
   const r = await callLogged(
@@ -320,6 +363,6 @@ export async function createListItem(
     deps,
   );
   // The item exists once the call returned ok; a missing id must not cause a second create.
-  const id = (r.item as { id?: unknown } | undefined)?.id;
-  return typeof id === "string" ? id : null;
+  const p = z.object({ item: z.object({ id: z.string() }) }).safeParse(r);
+  return p.success ? p.data.item.id : null;
 }

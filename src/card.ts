@@ -1,14 +1,22 @@
-import type { KnownBlock } from "@slack/types";
+import type {
+  ActionsBlock,
+  Button,
+  ContextBlock,
+  DividerBlock,
+  HeaderBlock,
+  KnownBlock,
+  MrkdwnElement,
+  ModalView,
+  PlainTextElement,
+  SectionBlock,
+} from "@slack/types";
 import { diffLines } from "diff";
 import type { Meeting, MeetingState } from "./store.ts";
 import { recipientIds, unmappedNames, validateDraft, type Draft, type Narrative } from "./draft.ts";
 import { describeOp, type Op } from "./edit.ts";
+import { NARRATIVE } from "./canvas.ts";
 
-// Block Kit: the read-only draft/publish card, the edit preview and the Show changes modal. Builders use a
-// loose block type; Slack calls get KnownBlock[] through `blocks()`.
-
-type Block = { type: string; [k: string]: unknown };
-const blocks = (b: Block[]) => b as unknown as KnownBlock[];
+// Block Kit: the read-only draft/publish card, the edit preview and the Show changes modal.
 
 export const A = {
   confirm: "wf02:confirm",
@@ -25,7 +33,7 @@ const aid = (prefix: string, meetingId: number) => `${prefix}:${meetingId}`;
 
 export function parseAid(actionId: string): { prefix: string; meetingId: number } | null {
   const m = /^(wf02:[a-z_]+):(\d+)$/.exec(actionId);
-  return m ? { prefix: m[1]!, meetingId: Number(m[2]) } : null;
+  return m?.[1] ? { prefix: m[1], meetingId: Number(m[2]) } : null;
 }
 
 const OUTCOME_LABEL: Partial<Record<MeetingState, string>> = {
@@ -45,24 +53,24 @@ export function truncate(s: string, max: number): string {
 /** Slack requires & < > to be escaped in mrkdwn text (docs.slack.dev, "Formatting message text"). */
 export const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const mrkdwn = (text: string) => ({ type: "mrkdwn", text: truncate(text, 3000) });
-const plain = (text: string, max = 75) => ({
+const mrkdwn = (text: string): MrkdwnElement => ({ type: "mrkdwn", text: truncate(text, 3000) });
+const plain = (text: string, max = 75): PlainTextElement => ({
   type: "plain_text",
   text: truncate(text, max),
   emoji: true,
 });
-const section = (text: string, accessory?: Block): Block => ({
+const section = (text: string, accessory?: Button): SectionBlock => ({
   type: "section",
   text: mrkdwn(text),
   ...(accessory ? { accessory } : {}),
 });
-const context = (text: string): Block => ({
+const context = (text: string): ContextBlock => ({
   type: "context",
   elements: [mrkdwn(truncate(text, 2000))],
 });
-const divider = (): Block => ({ type: "divider" });
-const header = (text: string): Block => ({ type: "header", text: plain(text, 150) });
-const actions = (elements: Block[], blockId?: string): Block => ({
+const divider = (): DividerBlock => ({ type: "divider" });
+const header = (text: string): HeaderBlock => ({ type: "header", text: plain(text, 150) });
+const actions = (elements: Button[], blockId?: string): ActionsBlock => ({
   type: "actions",
   ...(blockId ? { block_id: blockId } : {}),
   elements,
@@ -74,7 +82,7 @@ function button(
   value: string,
   style?: "primary" | "danger",
   confirm?: [string, string, string],
-): Block {
+): Button {
   return {
     type: "button",
     text: plain(text),
@@ -113,8 +121,8 @@ function metaLine(row: Meeting, d: Draft): string {
 const showChanges = (row: Meeting) =>
   button("Show changes", aid(A.changes, row.id), String(row.id));
 
-function headBlocks(row: Meeting, d: Draft): Block[] {
-  const out: Block[] = [header(titleOf(row, d)), context(metaLine(row, d))];
+function headBlocks(row: Meeting, d: Draft): KnownBlock[] {
+  const out: KnownBlock[] = [header(titleOf(row, d)), context(metaLine(row, d))];
   if (d.meta.sourceQuality === "low") {
     out.push(
       section(
@@ -134,8 +142,8 @@ function headBlocks(row: Meeting, d: Draft): Block[] {
 }
 
 /** Sections of at most ~3000 chars from lines, so a long list stays in a few blocks. */
-function linesToSections(lines: string[]): Block[] {
-  const out: Block[] = [];
+function linesToSections(lines: string[]): KnownBlock[] {
+  const out: KnownBlock[] = [];
   let chunk = "";
   for (const l of lines) {
     if (chunk && chunk.length + l.length + 1 > 2900) {
@@ -148,8 +156,8 @@ function linesToSections(lines: string[]): Block[] {
   return out;
 }
 
-function actionBlocks(d: Draft): Block[] {
-  const out: Block[] = [section(`*Actions* (${d.actions.length})`)];
+function actionBlocks(d: Draft): KnownBlock[] {
+  const out: KnownBlock[] = [section(`*Actions* (${d.actions.length})`)];
   if (d.actions.length === 0) out.push(context("No actions. Nothing goes to a List."));
   const lines = d.actions.map((a) => {
     const owner = a.ownerId
@@ -162,7 +170,7 @@ function actionBlocks(d: Draft): Block[] {
   return [...out, ...linesToSections(lines)];
 }
 
-function recipientBlocks(d: Draft): Block[] {
+function recipientBlocks(d: Draft): KnownBlock[] {
   const lines = d.people.map(
     (p) => `${esc(p.name)} _(${p.source})_ → ${p.userId ? `<@${p.userId}>` : ":warning: no DM"}`,
   );
@@ -185,9 +193,9 @@ const EDIT_HINT =
   "meeting details, reply in this thread, e.g. _assign action A2 to @Lan, due 2026-12-30_ or " +
   "_add @Hoa as recipient_.";
 
-function draftFoot(row: Meeting, d: Draft): Block[] {
+function draftFoot(row: Meeting, d: Draft): KnownBlock[] {
   const v = validateDraft(d, { pendingEdit: row.pending_edit !== null });
-  const out: Block[] = [divider()];
+  const out: KnownBlock[] = [divider()];
   if (row.last_edit_summary) out.push(context(`Last edit: ${esc(row.last_edit_summary)}`));
   if (!v.ok) out.push(context(`:no_entry: Confirm is unavailable: ${esc(v.problems.join("; "))}`));
   const elements = [
@@ -220,7 +228,7 @@ export interface Outcome {
   assigneesTotal: number;
 }
 
-function publishBlocks(row: Meeting, d: Draft, o: Outcome): Block[] {
+function publishBlocks(row: Meeting, d: Draft, o: Outcome): KnownBlock[] {
   const lines = [
     `*${OUTCOME_LABEL[row.state] ?? row.state}*`,
     `Recipients: ${o.recipientsSent}/${o.recipientsTotal}`,
@@ -235,7 +243,7 @@ function publishBlocks(row: Meeting, d: Draft, o: Outcome): Block[] {
     row.list_url && `<${row.list_url}|Action list>`,
   ].filter(Boolean);
   if (links.length) lines.push(links.join(" · "));
-  const out: Block[] = [
+  const out: KnownBlock[] = [
     header(titleOf(row, d)),
     context(metaLine(row, d)),
     section(lines.join("\n"), showChanges(row)),
@@ -271,27 +279,24 @@ function publishBlocks(row: Meeting, d: Draft, o: Outcome): Block[] {
 export function renderCard(row: Meeting, outcome?: Outcome): KnownBlock[] {
   const draft = row.draft;
   if (row.state === "DRAFT" && draft) {
-    return blocks([
+    return [
       ...headBlocks(row, draft),
       ...actionBlocks(draft),
       ...recipientBlocks(draft),
       context(EDIT_HINT),
       ...draftFoot(row, draft),
-    ]);
+    ];
   }
-  if (draft && outcome) return blocks(publishBlocks(row, draft, outcome));
+  if (draft && outcome) return publishBlocks(row, draft, outcome);
   if (row.state === "CANCELLED")
-    return blocks([
-      section(`*${esc(titleOf(row, draft))}*: cancelled. The draft canvas was deleted.`),
-    ]);
+    return [section(`*${esc(titleOf(row, draft))}*: cancelled. The draft canvas was deleted.`)];
   if (row.state === "DRAFT_FAILED")
-    return blocks([
+    return [
       section(`:x: Drafting failed: ${esc(row.error ?? "unknown error")}`),
       actions([button("Retry", aid(A.retryDraft, row.id), String(row.id), "primary")]),
-    ]);
-  if (row.state === "REJECTED")
-    return blocks([section(`:x: ${esc(row.error ?? "File rejected.")}`)]);
-  return blocks([section("Working…")]);
+    ];
+  if (row.state === "REJECTED") return [section(`:x: ${esc(row.error ?? "File rejected.")}`)];
+  return [section("Working…")];
 }
 
 export const cardText = (row: Meeting) =>
@@ -324,7 +329,7 @@ export function renderPreview(
       diff.slice(0, 8).join("\n") + (diff.length > 8 ? `\n… ${diff.length - 8} more lines` : "");
     return `${line}\n\`\`\`${truncate(shown, 1200)}\`\`\``;
   });
-  const out: Block[] = [section(`*Proposed edit:* ${esc(edit.summary)}`)];
+  const out: KnownBlock[] = [section(`*Proposed edit:* ${esc(edit.summary)}`)];
   out.push(
     lines.length
       ? section(truncate(lines.join("\n"), 2900))
@@ -340,13 +345,13 @@ export function renderPreview(
       ]),
     );
   }
-  return blocks(out);
+  return out;
 }
 
 export const previewStatus = (
   status: "Applied" | "Discarded" | "Superseded" | "Refused",
   note = "",
-) => blocks([context(`Edit ${status.toLowerCase()}${note ? `: ${esc(note)}` : ""}.`)]);
+) => [context(`Edit ${status.toLowerCase()}${note ? `: ${esc(note)}` : ""}.`)];
 
 const SECTION_LABEL: Record<keyof Narrative, string> = {
   summary: "Summary",
@@ -354,7 +359,7 @@ const SECTION_LABEL: Record<keyof Narrative, string> = {
   openIssues: "Open issues",
 };
 
-export const modal = (sections: string[]) => ({
+export const modal = (sections: string[]): ModalView => ({
   type: "modal",
   title: plain("Changes", 24),
   close: plain("Close", 24),
@@ -364,26 +369,26 @@ export const modal = (sections: string[]) => ({
 /** Show changes (D32): per-section line diff of the AI draft vs the live canvas, narrative only. */
 export function changesModal(before: Narrative, after: Narrative) {
   const out: string[] = [];
-  for (const s of Object.keys(SECTION_LABEL) as (keyof Narrative)[]) {
+  for (const s of NARRATIVE) {
     const lines = diffLinesOf(before[s], after[s]).map((l) => truncate(l, 500));
     if (lines.length === 0) continue;
     out.push(`*${SECTION_LABEL[s]}*`);
     // Code blocks of at most ~2900 chars; a modal holds at most 100 blocks.
     let chunk: string[] = [];
     let len = 0;
-    for (let i = 0; i < lines.length; i++) {
+    for (const [i, line] of lines.entries()) {
       if (out.length >= 97) {
         out.push(`… ${lines.length - i} more lines`);
         chunk = [];
         break;
       }
-      if (len + lines[i]!.length + 1 > 2900) {
+      if (len + line.length + 1 > 2900) {
         out.push("```" + chunk.join("\n") + "```");
         chunk = [];
         len = 0;
       }
-      chunk.push(lines[i]!);
-      len += lines[i]!.length + 1;
+      chunk.push(line);
+      len += line.length + 1;
     }
     if (chunk.length) out.push("```" + chunk.join("\n") + "```");
     if (out.length >= 99) break;

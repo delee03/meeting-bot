@@ -1,5 +1,5 @@
 /** Shared helpers for the M0 spikes: run one call, print the raw response or error, keep going. */
-import { WebClient } from "@slack/web-api";
+import { WebClient, type WebAPICallResult } from "@slack/web-api";
 
 export function client(): { web: WebClient; token: string } {
   const token = process.env.SLACK_BOT_TOKEN;
@@ -10,19 +10,32 @@ export function client(): { web: WebClient; token: string } {
 export async function call(
   web: WebClient,
   method: string,
-  args: Record<string, unknown>,
-): Promise<Record<string, unknown> | null> {
+  args: NonNullable<Parameters<WebClient["apiCall"]>[1]>,
+): Promise<WebAPICallResult | null> {
   console.log(`\n=== ${method}\n>>> ${JSON.stringify(args)}`);
   try {
-    const r = (await web.apiCall(method, args)) as Record<string, unknown>;
+    const r = await web.apiCall(method, args);
     delete r.response_metadata;
     console.log(`<<< ${JSON.stringify(r, null, 2)}`);
     return r;
   } catch (e) {
-    const err = e as { data?: unknown; message?: string };
-    console.log(`!!! ${err.message}\n${JSON.stringify(err.data ?? null, null, 2)}`);
+    const data = e instanceof Error && "data" in e ? e.data : null;
+    console.log(
+      `!!! ${e instanceof Error ? e.message : String(e)}\n${JSON.stringify(data, null, 2)}`,
+    );
     return null;
   }
+}
+
+/** Lenient read for spikes, which explore unknown shapes: the value at `path`, else undefined. */
+export function get(v: unknown, ...path: string[]): unknown {
+  for (const k of path) v = typeof v === "object" && v !== null ? Reflect.get(v, k) : undefined;
+  return v;
+}
+
+export function str(v: unknown, ...path: string[]): string | undefined {
+  const x = get(v, ...path);
+  return typeof x === "string" ? x : undefined;
 }
 
 export async function download(url: string, token: string): Promise<string> {
