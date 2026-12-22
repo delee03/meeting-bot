@@ -99,7 +99,7 @@ function editUserPrompt(args: {
 }
 
 export type NarrativeSection = keyof Narrative;
-type MetaField = "title" | "date" | "hostName" | "attendees";
+type MetaField = NonNullable<RawOp["field"]>;
 
 export type Op =
   | { type: "action.add"; title: string; ownerId: string | null; due: string | null }
@@ -125,7 +125,7 @@ const MAX_OPS = 20;
 const MENTION = /<@([UW][A-Z0-9]+)(?:\|[^>]*)?>/g;
 
 export function mentionsIn(text: string): string[] {
-  return [...new Set([...text.matchAll(MENTION)].map((m) => m[1]!))];
+  return [...new Set([...text.matchAll(MENTION)].flatMap((m) => m[1] ?? []))];
 }
 
 /** User IDs the edit may use: mentions in the reply plus IDs already on the draft (D29). */

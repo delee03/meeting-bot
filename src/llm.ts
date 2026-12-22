@@ -110,7 +110,8 @@ export async function structured<T extends z.ZodTypeAny>(
     maxRetries: 2,
     abortSignal: AbortSignal.timeout(cfg.LLM_TIMEOUT_MS),
   });
-  return object as z.infer<T>;
+  // Re-parse: for a generic T, ai's inferred result type does not reduce to z.infer<T>.
+  return schema.parse(object);
 }
 
 export function draftMinutes(

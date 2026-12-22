@@ -104,7 +104,8 @@ async function runStep(
   step: StepName,
   fn: () => Promise<void>,
 ): Promise<boolean> {
-  const s = m.steps.find((x) => x.step === step)!;
+  const s = m.steps.find((x) => x.step === step);
+  if (!s) throw new Error(`meeting ${m.id} has no ${step} step`);
   if (s.status === "ok") return true;
   try {
     await fn();
@@ -230,8 +231,8 @@ async function publishOnce(ctx: Ctx, row: Meeting): Promise<void> {
           () => null,
         );
       }));
-    if (listed) {
-      const listId = row.list_id!;
+    const listId = row.list_id;
+    if (listed && listId) {
       for (const it of row.items) {
         const a = draft.actions.find((x) => x.key === it.action_key);
         if (it.status === "created" || !a) continue;

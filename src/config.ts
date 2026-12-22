@@ -39,8 +39,13 @@ export interface Ctx {
 }
 
 export function errMsg(e: unknown): string {
-  const err = e as { data?: { error?: string }; message?: string };
-  return err?.data?.error ?? err?.message ?? String(e);
+  // Slack's WebAPIPlatformError carries the error code in data.error.
+  const data = e instanceof Error && "data" in e ? e.data : undefined;
+  const code =
+    typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
+      ? data.error
+      : undefined;
+  return code ?? (e instanceof Error ? e.message : String(e));
 }
 
 // Dev-only fault injection for the e2e retry tests. FAULT_INJECT is a comma list of
