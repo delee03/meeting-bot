@@ -1,13 +1,10 @@
 import type { MinutesDraftOut } from "./llm.ts";
 
-export type Lang = "vi" | "en";
-
 interface DraftMeta {
   title: string | null;
   date: string | null;
   hostName: string | null;
   attendees: string[];
-  language: Lang;
   sourceQuality: "ok" | "low";
   qualityNotes: string[];
   uncertain: string[];
@@ -128,7 +125,6 @@ export function normaliseDraft(out: MinutesDraftOut): { draft: Draft; narrative:
       date: isIsoDate(out.meetingDate) ? out.meetingDate : null,
       hostName: host,
       attendees,
-      language: out.language,
       sourceQuality: out.sourceQuality,
       qualityNotes: out.qualityNotes.map(clean).filter((s): s is string => s !== null),
       uncertain: out.uncertainPoints.map(clean).filter((s): s is string => s !== null),

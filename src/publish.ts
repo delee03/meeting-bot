@@ -1,8 +1,8 @@
 import { errMsg, maybeFail, type Ctx } from "./config.ts";
 import { transition } from "./store.ts";
 import type { Delivery, DeliveryKind, Item, Meeting, Step, StepName } from "./store.ts";
-import { recipientIds, type DraftAction, type Lang } from "./draft.ts";
-import { HEADINGS, renderActions, renderDetails } from "./canvas.ts";
+import { recipientIds, type DraftAction } from "./draft.ts";
+import { HEADINGS, UNTITLED, renderActions, renderDetails } from "./canvas.ts";
 import { esc, type Outcome } from "./card.ts";
 import { refreshCard } from "./handlers.ts";
 import {
@@ -56,44 +56,25 @@ export function deriveOutcome(m: {
   return { state: assigned ? "PUBLISHED_ASSIGNED" : "PUBLISHED_ASSIGNMENT_INCOMPLETE", ...counts };
 }
 
-const STATUS_LABELS: Record<Lang, [string, string, string]> = {
-  en: ["Not started", "In progress", "Done"],
-  vi: ["Chưa thực hiện", "Đang thực hiện", "Hoàn tất"],
-};
-
-const COLUMN_NAMES: Record<Lang, string[]> = {
-  en: ["Action", "Assignee", "Due date", "Status", "Minutes", "Action ID"],
-  vi: ["Công việc", "Người thực hiện", "Hạn", "Trạng thái", "Biên bản", "Mã công việc"],
-};
-
-export function listColumns(lang: Lang): ListColumn[] {
-  const [action, assignee, due, status, minutes, actionId] = COLUMN_NAMES[lang] as [
-    string,
-    string,
-    string,
-    string,
-    string,
-    string,
-  ];
-  const [s1, s2, s3] = STATUS_LABELS[lang];
+export function listColumns(): ListColumn[] {
   return [
-    { key: "action", name: action, type: "text", is_primary_column: true },
-    { key: "assignee", name: assignee, type: "user" },
-    { key: "due", name: due, type: "date" },
+    { key: "action", name: "Công việc", type: "text", is_primary_column: true },
+    { key: "assignee", name: "Người thực hiện", type: "user" },
+    { key: "due", name: "Hạn", type: "date" },
     {
       key: "status",
-      name: status,
+      name: "Trạng thái",
       type: "select",
       options: {
         choices: [
-          { value: "not_started", label: s1, color: "gray" },
-          { value: "in_progress", label: s2, color: "blue" },
-          { value: "done", label: s3, color: "green" },
+          { value: "not_started", label: "Chưa thực hiện", color: "gray" },
+          { value: "in_progress", label: "Đang thực hiện", color: "blue" },
+          { value: "done", label: "Hoàn tất", color: "green" },
         ],
       },
     },
-    { key: "minutes", name: minutes, type: "link" },
-    { key: "action_id", name: actionId, type: "text" },
+    { key: "minutes", name: "Biên bản", type: "link" },
+    { key: "action_id", name: "Mã công việc", type: "text" },
   ];
 }
 
@@ -195,7 +176,6 @@ async function publishOnce(ctx: Ctx, row: Meeting): Promise<void> {
   const id = row.id;
   const canvasId = row.canvas_id;
   const draft = row.draft;
-  const lang = draft.meta.language;
   seedPublish(row, draft);
   await refreshCard(ctx, id).catch((e) => ctx.log.warn("card refresh failed", errMsg(e)));
 
@@ -212,19 +192,19 @@ async function publishOnce(ctx: Ctx, row: Meeting): Promise<void> {
       const live = await readCanvas(canvasId, ctx);
       await upsertSection(
         canvasId,
-        HEADINGS[lang].details,
+        HEADINGS.details,
         renderDetails(draft, row.confirmed_by, row.confirmed_at),
         "start",
         ctx,
       );
-      await upsertSection(canvasId, HEADINGS[lang].actions, renderActions(draft), "end", ctx);
+      await upsertSection(canvasId, HEADINGS.actions, renderActions(draft), "end", ctx);
       if (draft.meta.title && live.title !== draft.meta.title)
         await renameCanvas(canvasId, draft.meta.title, ctx);
     }));
 
   if (written) {
     const info = await fileInfo(canvasId, ctx, true).catch(() => null);
-    const title = info?.title ?? draft.meta.title ?? "Meeting minutes";
+    const title = info?.title ?? draft.meta.title ?? UNTITLED;
     const link = info?.permalink ?? row.canvas_url ?? "";
     await deliver(
       ctx,
@@ -240,12 +220,7 @@ async function publishOnce(ctx: Ctx, row: Meeting): Promise<void> {
         if (row.list_id) return;
         maybeFail(ctx, "list");
         const name = [title, draft.meta.date].filter(Boolean).join(" · ");
-        const { listId, response } = await createList(
-          name,
-          `Minutes: ${link}`,
-          listColumns(lang),
-          ctx,
-        );
+        const { listId, response } = await createList(name, `Minutes: ${link}`, listColumns(), ctx);
         // Stored before any parsing, so a response-shape surprise cannot create a second List.
         row.list_id = listId;
         row.list_columns = listColumnIds(response);

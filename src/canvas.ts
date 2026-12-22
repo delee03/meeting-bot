@@ -1,64 +1,41 @@
-import type { Draft, DraftAction, Lang, Narrative } from "./draft.ts";
+import type { Draft, DraftAction, Narrative } from "./draft.ts";
 
 // Canvas markdown the bot writes, and parsing of the live canvas read-back.
 
 export type SectionId = keyof Narrative | "details" | "actions";
 const NARRATIVE: (keyof Narrative)[] = ["summary", "decisions", "openIssues"];
 
-export const HEADINGS: Record<Lang, Record<SectionId, string>> = {
-  en: {
-    summary: "Summary",
-    decisions: "Decisions",
-    openIssues: "Open issues",
-    details: "Meeting details",
-    actions: "Actions",
-  },
-  vi: {
-    summary: "Tóm tắt",
-    decisions: "Quyết định",
-    openIssues: "Vấn đề còn mở",
-    details: "Thông tin cuộc họp",
-    actions: "Công việc",
-  },
+export const HEADINGS: Record<SectionId, string> = {
+  summary: "Tóm tắt",
+  decisions: "Quyết định",
+  openIssues: "Vấn đề còn mở",
+  details: "Thông tin cuộc họp",
+  actions: "Công việc",
 };
 
-const LABELS = {
-  en: {
-    date: "Date",
-    host: "Host",
-    attendees: "Attendees",
-    none: "None",
-    noActions: "No actions",
-    confirmed: "Confirmed by",
-    at: "at",
-    due: "due",
-    untitled: "Meeting minutes",
-  },
-  vi: {
-    date: "Ngày",
-    host: "Chủ trì",
-    attendees: "Người tham dự",
-    none: "Không có",
-    noActions: "Không có công việc",
-    confirmed: "Xác nhận bởi",
-    at: "lúc",
-    due: "hạn",
-    untitled: "Biên bản cuộc họp",
-  },
+const L = {
+  date: "Ngày",
+  host: "Chủ trì",
+  attendees: "Người tham dự",
+  none: "Không có",
+  noActions: "Không có công việc",
+  confirmed: "Xác nhận bởi",
+  at: "lúc",
+  due: "hạn",
 } as const;
 
-export const untitled = (lang: Lang) => LABELS[lang].untitled;
+export const UNTITLED = "Biên bản cuộc họp";
 
 // Canvas mention syntax is unverified until M0; if it does not render, change it here.
 const mention = (userId: string) => `![](@${userId})`;
 
-export function renderSection(lang: Lang, id: SectionId, body: string): string {
-  return `## ${HEADINGS[lang][id]}\n\n${body.trim() || LABELS[lang].none}\n`;
+export function renderSection(id: SectionId, body: string): string {
+  return `## ${HEADINGS[id]}\n\n${body.trim() || L.none}\n`;
 }
 
 /** Draft canvas content: the narrative sections only (§6.2). */
-export function renderNarrative(n: Narrative, lang: Lang): string {
-  return NARRATIVE.map((id) => renderSection(lang, id, n[id])).join("\n");
+export function renderNarrative(n: Narrative): string {
+  return NARRATIVE.map((id) => renderSection(id, n[id])).join("\n");
 }
 
 export function renderDetails(
@@ -66,8 +43,6 @@ export function renderDetails(
   confirmedBy: string | null,
   confirmedAt: string | null,
 ): string {
-  const lang = draft.meta.language;
-  const L = LABELS[lang];
   const lines = [
     `- ${L.date}: ${draft.meta.date ?? "—"}`,
     `- ${L.host}: ${draft.meta.hostName ?? "—"}`,
@@ -75,16 +50,14 @@ export function renderDetails(
   ];
   if (confirmedBy)
     lines.push(`- ${L.confirmed} ${mention(confirmedBy)} ${L.at} ${confirmedAt ?? ""}`.trimEnd());
-  return renderSection(lang, "details", lines.join("\n"));
+  return renderSection("details", lines.join("\n"));
 }
 
 export function renderActions(draft: Draft): string {
-  const lang = draft.meta.language;
-  const L = LABELS[lang];
-  if (draft.actions.length === 0) return renderSection(lang, "actions", L.noActions);
+  if (draft.actions.length === 0) return renderSection("actions", L.noActions);
   const line = (a: DraftAction) =>
     `- ${a.key}: ${a.title} — ${a.ownerId ? mention(a.ownerId) : "—"} — ${L.due} ${a.due ?? "—"}`;
-  return renderSection(lang, "actions", draft.actions.map(line).join("\n"));
+  return renderSection("actions", draft.actions.map(line).join("\n"));
 }
 
 const ENTITIES: Record<string, string> = {
@@ -135,13 +108,11 @@ export function canvasToText(raw: string): string {
 
 const norm = (s: string) => s.normalize("NFC").replace(/[*_`]/g, "").trim().toLocaleLowerCase();
 
-/** Map a heading text to a known section in either language. */
+/** Map a heading text to a known (Vietnamese) section. */
 export function matchHeading(text: string): SectionId | null {
   const t = norm(text);
-  for (const headings of Object.values(HEADINGS)) {
-    for (const [id, h] of Object.entries(headings) as [SectionId, string][])
-      if (norm(h) === t) return id;
-  }
+  for (const [id, h] of Object.entries(HEADINGS) as [SectionId, string][])
+    if (norm(h) === t) return id;
   return null;
 }
 

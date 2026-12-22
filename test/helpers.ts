@@ -7,7 +7,6 @@ export function makeDraft(over: Partial<Draft> = {}): Draft {
       date: "2026-12-21",
       hostName: "Minh Tran",
       attendees: ["Minh Tran", "Lan Nguyen"],
-      language: "en",
       sourceQuality: "ok",
       qualityNotes: [],
       uncertain: [],

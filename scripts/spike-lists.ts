@@ -15,7 +15,7 @@ const assignee = arg("assignee");
 if (!assignee) throw new Error("--assignee U0... is required");
 const canvasUrl = arg("canvas-url") ?? "https://example.slack.com/docs/T000/F000";
 
-const columns = listColumns("en");
+const columns = listColumns();
 const created = await call(web, "slackLists.create", {
   name: "WF02 spike list",
   description_blocks: [

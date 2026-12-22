@@ -46,7 +46,7 @@ const RawOpSchema = z.object({
 
 const EditPlanSchema = z.object({
   ops: z.array(RawOpSchema),
-  summary: z.string().describe("One short sentence describing the change, in the draft language."),
+  summary: z.string().describe("One short sentence describing the change, in Vietnamese."),
   notApplied: z
     .array(z.string())
     .describe("Parts of the instruction you could not express as ops, and why."),
@@ -68,7 +68,7 @@ Rules:
 - Dates are ISO YYYY-MM-DD, resolved against the meeting date (or today if unknown).
 - For section.replace give the full new section body in markdown without the heading.
 - Leave every op field that does not apply to the op type as null.
-- Keep the draft language.`;
+- Always write in Vietnamese. Keep names, numbers, dates and product terms as written.`;
 
 function editUserPrompt(args: {
   draft: Draft;

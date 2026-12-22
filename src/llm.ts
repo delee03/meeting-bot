@@ -8,9 +8,6 @@ const evidence = z
   .describe("Short quote or timestamp from the transcript that supports this item.");
 
 const MinutesDraftSchema = z.object({
-  language: z
-    .enum(["vi", "en"])
-    .describe("Language of the transcript. Write every text field in this language."),
   title: z
     .string()
     .nullable()
@@ -85,7 +82,8 @@ Rules:
 - Owners and due dates only when the source states them. Resolve relative dates ("Friday") only against
   a meeting date stated in the source; otherwise keep the phrase in dueText and set dueDate to null.
 - Decisions are only agreed outcomes. Proposals, questions and topics postponed to later are open issues.
-- Write every text field in the language of the transcript (Vietnamese or English). Keep Vietnamese diacritics.
+- Always write in Vietnamese: every text field (summary, decisions, actions, open issues, notes), even when the
+  transcript is English (translate it). Keep names, numbers, dates and product terms as written. Keep Vietnamese diacritics.
 - Put anything you are unsure about in uncertainPoints.
 - If the source is too poor for reliable minutes, set sourceQuality to "low" and explain in qualityNotes.`;
 

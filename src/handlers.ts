@@ -8,7 +8,7 @@ import {
   narrativeOf,
   renderNarrative,
   renderSection,
-  untitled,
+  UNTITLED,
 } from "./canvas.ts";
 import {
   applyOps,
@@ -145,10 +145,9 @@ async function runDraft(ctx: Ctx, m: Meeting): Promise<void> {
 
     // Reuse a canvas from an earlier failed attempt so a retry never creates a second one.
     if (!m.canvas_id) {
-      const lang = draft.meta.language;
       m.canvas_id = await createCanvas(
-        draft.meta.title ?? untitled(lang),
-        renderNarrative(narrative, lang),
+        draft.meta.title ?? UNTITLED,
+        renderNarrative(narrative),
         ctx,
       );
     }
@@ -344,7 +343,6 @@ async function applyEdit(ctx: Ctx, row: Meeting, p: ActionPayload): Promise<void
     if (row.draft_version !== pending.baseDraftVersion)
       return await refuse("the draft changed, reply again");
     const draft = row.draft!;
-    const lang = draft.meta.language;
     const { draft: next, sections } = applyOps(draft, pending.ops);
     try {
       if (sections.length) {
@@ -359,8 +357,8 @@ async function applyEdit(ctx: Ctx, row: Meeting, p: ActionPayload): Promise<void
       for (const s of sections) {
         await upsertSection(
           row.canvas_id!,
-          HEADINGS[lang][s.section],
-          renderSection(lang, s.section, s.markdown),
+          HEADINGS[s.section],
+          renderSection(s.section, s.markdown),
           "required",
           ctx,
         );

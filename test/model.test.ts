@@ -4,7 +4,6 @@ import type { MinutesDraftOut } from "../src/llm.ts";
 import { makeDraft } from "./helpers.ts";
 
 const out: MinutesDraftOut = {
-  language: "vi",
   title: "  Họp   sprint ",
   meetingDate: "2026-13-01",
   hostName: null,
