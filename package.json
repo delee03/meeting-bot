@@ -1,0 +1,42 @@
+{
+  "name": "meeting-bot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "WF02 PoC: meeting minutes drafted from an uploaded transcript, published as a Slack canvas with a Slack List of actions",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "start": "node --use-system-ca --env-file-if-exists=.env src/index.ts",
+    "dev": "node --use-system-ca --env-file-if-exists=.env --watch src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "draft": "node --use-system-ca --env-file-if-exists=.env scripts/draft-cli.ts",
+    "spike:canvas": "node --use-system-ca --env-file-if-exists=.env scripts/spike-canvas.ts",
+    "spike:lists": "node --use-system-ca --env-file-if-exists=.env scripts/spike-lists.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/openai-compatible": "^1.0.0",
+    "@slack/bolt": "^4.4.0",
+    "@slack/types": "^2.14.0",
+    "@slack/web-api": "^7.9.0",
+    "ai": "^5.0.0",
+    "diff": "^8.0.2",
+    "mammoth": "^1.10.0",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.30.0",
+    "@types/node": "^22.16.0",
+    "eslint": "^9.30.0",
+    "prettier": "^3.8.1",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.35.0",
+    "vitest": "^3.2.4"
+  }
+}

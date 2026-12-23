@@ -1,0 +1,23 @@
+Cuộc họp: Sprint Planning - Release 2.4
+Ngày: 21/12/2026
+Chủ trì: Minh Tran
+Người tham dự: Minh Tran, Lan Nguyen, Duc Pham, Hoa Le
+
+[00:00:05] Minh Tran: Ok, mình bắt đầu nhé. Mục tiêu hôm nay là chốt phạm vi release 2.4 và ai phụ trách việc gì.
+[00:00:20] Lan Nguyen: Bản sửa payment retry đã xong trên staging. Em nghĩ mình đưa vào 2.4 được.
+[00:00:35] Minh Tran: Tốt. Quyết định: bản sửa payment retry nằm trong phạm vi 2.4.
+[00:01:05] Duc Pham: Dashboard mới mới làm được một nửa. Em không nghĩ kịp cho release này.
+[00:01:20] Minh Tran: Đồng ý. Quyết định: dashboard mới chuyển sang release 2.5.
+[00:02:00] Hoa Le: Mình vẫn cần cập nhật tài liệu API cho endpoint retry. Em nhận, xong trước ngày 24/12.
+[00:02:30] Minh Tran: Được. Công việc: Hoa Le cập nhật tài liệu API, hạn 24/12.
+[00:03:10] Lan Nguyen: Cần có người chạy load test trên staging trước khi release. Em làm, hạn 28/12.
+[00:03:30] Minh Tran: Công việc: Lan Nguyen chạy load test trên staging, hạn 28/12.
+[00:04:15] Duc Pham: Mình cũng nên báo cho team support về cách retry mới.
+[00:04:30] Minh Tran: Đúng, việc đó cần làm. Công việc: thông báo cho team support về cách retry mới. Chưa giao cho ai và chưa có hạn.
+[00:05:10] Lan Nguyen: Còn việc chuyển database sang region mới thì sao? Chi phí ở đó thấp hơn.
+[00:05:30] Duc Pham: Em chưa chắc về rủi ro migration. Mình cần thêm số liệu.
+[00:05:50] Minh Tran: Hôm nay chưa quyết. Vấn đề còn mở: chuyển region database, bàn tiếp ở sprint sau.
+[00:06:20] Hoa Le: Thêm nữa, anh Thanh bên QA sẽ hỗ trợ test release. Anh ấy không có trong cuộc họp này.
+[00:06:40] Minh Tran: Ok. Duc, em chuẩn bị release notes trước ngày 30/12 nhé.
+[00:06:55] Duc Pham: Dạ được.
+[00:07:10] Minh Tran: Vậy thôi. Cảm ơn mọi người.
