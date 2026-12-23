@@ -316,6 +316,19 @@ export async function lockCanvas(
   );
 }
 
+// D34: assignees get write on the List so they can update Status; the uploader gets nothing.
+export async function setListAccess(
+  listId: string,
+  userIds: string[],
+  deps: SlackDeps,
+): Promise<void> {
+  await callLogged(
+    "slackLists.access.set",
+    { list_id: listId, access_level: "write", user_ids: userIds },
+    deps,
+  );
+}
+
 export interface ListColumn {
   key: string;
   name: string;
