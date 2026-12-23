@@ -9,8 +9,12 @@ an LLM (Sonnet 5.5 through LiteLLM) drafts the minutes, and the bot creates a dr
 The card is read-only. The uploader edits the narrative in the canvas and changes actions,
 recipients and meeting details by replying in the thread with a plain-text instruction (preview,
 then Apply or Discard). Confirm & publish locks the canvas, writes
-the Details and Actions blocks into it, DMs the recipients, creates one Slack List with the actions
-and DMs each assignee.
+the Details and Actions blocks into it, DMs the recipients, creates one Slack List with the actions,
+grants the assignees write access on the List and DMs each assignee.
+
+Access: the canvas is editable only by the uploader before Confirm and read-only after (default
+sharing, nobody else edits it). On the List only the assignees get write (to update Status); the
+uploader intentionally has no edit rights on the List.
 
 > **Slack Canvas and Lists API calls are unverified.** Every Slack call is a small function in
 > `src/slack-api.ts`. Run the M0 spikes below with real tokens before relying on anything else, and
@@ -34,6 +38,7 @@ redacted. The code reads the response field named below directly, with no fallba
 | canvas download (fetch, not apiCall)     | canvas read-back                    | body, logged as `unverified: canvas download`               |
 | `slackLists.create`                      | action List                         | `list_id`, `list_metadata.schema[].{key,id}`                |
 | `slackLists.items.create`                | one item per action                 | `item.id`                                                   |
+| `slackLists.access.set`                  | List write for the assignees        | none                                                        |
 
 Send the `unverified:` lines from an e2e run along with the results.
 
@@ -140,10 +145,12 @@ directory's `plan.md` §13. Short form:
 5. Reply in the thread: `Add an action for <@U3> to prepare the QA test plan by Dec 29` → preview →
    Apply. Reply `Assign the load test to Thanh` → listed as not applied → Discard.
 6. Click Confirm & publish twice. One publish: canvas locked with Details and Actions, DMs to U1–U3,
-   one List with the actions, assignee DMs. Card: _Published and actions assigned_.
+   one List with the actions, assignee DMs. Card: _Published and actions assigned_. Each assignee
+   can change Status on the List; the uploader cannot edit it.
 7. Fault tests: start with `FAULT_INJECT=dm:U3,item:A2` and publish a fresh upload → incomplete
    states; click Retry → only the failed parts are redone (each injected fault fires once).
-   `FAULT_INJECT=lock` → _Not published_, nothing sent, canvas still editable; Retry publishes.
+   `FAULT_INJECT=list_access` → _Published; assignment incomplete_, no assignee DMs; Retry redoes
+   only the List access and sends them. `FAULT_INJECT=lock` → _Not published_, nothing sent, canvas still editable; Retry publishes.
 8. Upload again and Cancel → canvas deleted, no List.
 9. Upload `fixtures/sample-meeting-transcript-vi.txt` → same actions and names as step 1. Upload
    `fixtures/vi-notes.docx` → blank metadata. Upload
