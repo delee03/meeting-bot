@@ -20,7 +20,7 @@ export type MeetingState =
   | "PUBLISHED_ASSIGNED"
   | "PUBLISHED_ASSIGNMENT_INCOMPLETE";
 
-export type StepName = "lock" | "canvas_write" | "list";
+export type StepName = "lock" | "canvas_write" | "list" | "list_access";
 export interface Step {
   step: StepName;
   status: "pending" | "ok" | "failed";

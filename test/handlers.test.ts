@@ -14,11 +14,17 @@ const CANVAS = "## Summary\n\nhello\n\n## Decisions\n\n- d\n\n## Open issues\n\n
 let calls: string[] = [];
 let failCanvasEdit = false;
 let failReaction = false;
+let failListAccess = false;
+let accessArgs: unknown[] = [];
 let listResponse: { list_metadata?: unknown } = {};
 let n = 100;
 
-const answer = (name: string): unknown => {
+const answer = (name: string, args?: unknown): unknown => {
   calls.push(name);
+  if (name === "slackLists.access.set") {
+    if (failListAccess) throw new Error("An API error occurred: not_allowed");
+    accessArgs.push(args);
+  }
   if (name === "files.info")
     return {
       file: {
@@ -44,7 +50,9 @@ const fake = (path: string[]): unknown =>
     get: (_t, k) =>
       k === "then" ? undefined : k === "token" ? "xoxb-x" : fake([...path, String(k)]),
     apply: async (_t, _this, args: unknown[]) =>
-      answer(path.at(-1) === "apiCall" ? String(args[0]) : path.slice(1).join(".")),
+      path.at(-1) === "apiCall"
+        ? answer(String(args[0]), args[1])
+        : answer(path.slice(1).join(".")),
   });
 
 const quiet = { info() {}, warn() {}, error() {} };
@@ -92,6 +100,8 @@ beforeEach(() => {
   store.resetStore();
   calls = [];
   failCanvasEdit = false;
+  failListAccess = false;
+  accessArgs = [];
   listResponse = {};
   globalThis.fetch = async () => new Response(CANVAS);
 });
@@ -172,6 +182,60 @@ describe("List create without list_metadata (S3)", () => {
     expect(must(m.items[0]).status).toBe("created");
     expect(must(m.items[0]).item_id).toBeNull();
     expect(calls.filter((c) => c === "slackLists.items.create")).toHaveLength(1);
+  });
+});
+
+describe("List access for assignees (D34)", () => {
+  const withActions = (fileId: string, owners: (string | null)[]) => {
+    const m = inDraft(fileId);
+    must(m.draft).actions = owners.map((ownerId, i) => ({
+      key: `A${i + 1}`,
+      title: "x",
+      ownerHint: null,
+      ownerId,
+      due: "2026-12-24",
+      dueHint: null,
+    }));
+    must(m.draft).extraRecipients = ["U2"];
+    listResponse = { list_metadata: { schema: [] } };
+    store.confirmMeeting(m, 1, "U1");
+    return m;
+  };
+  const assigneeDms = (m: store.Meeting) =>
+    m.deliveries.filter((d) => d.kind === "assignee").map((d) => d.status);
+
+  it("grants write to the distinct assignees only, before the assignee DMs", async () => {
+    const m = withActions("LA1", ["U2", "U3", "U2", null]);
+    await runPublish(ctx, m);
+    expect(m.state).toBe("PUBLISHED_ASSIGNED");
+    expect(accessArgs).toEqual([
+      { list_id: m.list_id, access_level: "write", user_ids: ["U2", "U3"] },
+    ]);
+    const access = calls.indexOf("slackLists.access.set");
+    expect(access).toBeGreaterThan(calls.lastIndexOf("slackLists.items.create"));
+  });
+
+  it("is skipped when no action has an owner", async () => {
+    const m = withActions("LA2", [null]);
+    await runPublish(ctx, m);
+    expect(calls).not.toContain("slackLists.access.set");
+    expect(m.steps.map((s) => s.step)).not.toContain("list_access");
+    expect(m.state).toBe("PUBLISHED_ASSIGNED");
+  });
+
+  it("holds assignee DMs on failure and Retry redoes only that step", async () => {
+    const m = withActions("LA3", ["U2"]);
+    failListAccess = true;
+    await runPublish(ctx, m);
+    expect(m.state).toBe("PUBLISHED_ASSIGNMENT_INCOMPLETE");
+    expect(must(m.steps.find((s) => s.step === "list_access")).status).toBe("failed");
+    expect(assigneeDms(m)).toEqual(["pending"]);
+    failListAccess = false;
+    calls = [];
+    await retryPublish(ctx, m);
+    expect(m.state).toBe("PUBLISHED_ASSIGNED");
+    expect(assigneeDms(m)).toEqual(["sent"]);
+    expect(calls.filter((c) => c.startsWith("slackLists."))).toEqual(["slackLists.access.set"]);
   });
 });
 

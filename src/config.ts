@@ -49,9 +49,9 @@ export function errMsg(e: unknown): string {
 }
 
 // Dev-only fault injection for the e2e retry tests. FAULT_INJECT is a comma list of
-// `kind` or `kind:id`, e.g. `dm:U0ABC,item:A2,lock,assignee:U0DEF`. Each matching call fails
+// `kind` or `kind:id`, e.g. `dm:U0ABC,item:A2,lock,list_access,assignee:U0DEF`. Each matching call fails
 // only the first time, so Retry succeeds without a restart (a restart would lose all state).
-type FaultKind = "lock" | "canvas_write" | "list" | "dm" | "assignee" | "item";
+type FaultKind = "lock" | "canvas_write" | "list" | "dm" | "assignee" | "item" | "list_access";
 
 export function shouldFail(spec: string, kind: FaultKind, id?: string): boolean {
   const faults = spec.split(",").map((s) => s.trim());

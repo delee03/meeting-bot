@@ -78,4 +78,11 @@ describe("deriveOutcome", () => {
       ]),
     ).toBe("PUBLISHED_ASSIGNMENT_INCOMPLETE");
   });
+
+  it("needs list_access ok when the step exists (UAT-16)", () => {
+    const access = (status: Step["status"]): Steps => [...okSteps, { step: "list_access", status }];
+    expect(state(access("ok"))).toBe("PUBLISHED_ASSIGNED");
+    expect(state(access("failed"))).toBe("PUBLISHED_ASSIGNMENT_INCOMPLETE");
+    expect(state(access("pending"))).toBe("PUBLISHED_ASSIGNMENT_INCOMPLETE");
+  });
 });

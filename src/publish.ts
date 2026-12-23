@@ -15,12 +15,14 @@ import {
   readCanvas,
   renameCanvas,
   sendDm,
+  setListAccess,
   upsertSection,
   type FieldValue,
   type ListColumn,
 } from "./slack-api.ts";
 
-// Publish pipeline (§7): lock → canvas write → recipient DMs → List → items → assignee DMs.
+// Publish pipeline (§7): lock → canvas write → recipient DMs → List → items → List access →
+// assignee DMs.
 // Every step, delivery and item is a record on the meeting that is skipped once done, so Retry
 // just runs it again. Minutes content is read live from the canvas; card data comes from the
 // draft, frozen since Confirm.
@@ -49,8 +51,11 @@ export function deriveOutcome(m: {
   if (counts.recipientsSent < counts.recipientsTotal)
     return { state: "PUBLISH_INCOMPLETE", ...counts };
   if (actionCount === 0) return { state: "PUBLISHED", ...counts };
+  // `list_access` exists only when some action has an owner (UAT-16: assignees must be able to edit).
+  const accessOk = !steps.some((r) => r.step === "list_access") || ok("list_access");
   const assigned =
     ok("list") &&
+    accessOk &&
     counts.itemsCreated === counts.itemsTotal &&
     counts.assigneesSent === counts.assigneesTotal;
   return { state: assigned ? "PUBLISHED_ASSIGNED" : "PUBLISHED_ASSIGNMENT_INCOMPLETE", ...counts };
@@ -164,9 +169,9 @@ export async function runPublish(ctx: Ctx, m: Meeting): Promise<void> {
 /** Creates the step, delivery and item records a publish needs; existing ones are kept. */
 function seedPublish(m: Meeting, draft: NonNullable<Meeting["draft"]>): void {
   const assignees = new Set(draft.actions.flatMap((a) => (a.ownerId ? [a.ownerId] : [])));
-  const steps: StepName[] = draft.actions.length
-    ? ["lock", "canvas_write", "list"]
-    : ["lock", "canvas_write"];
+  const steps: StepName[] = ["lock", "canvas_write"];
+  if (draft.actions.length) steps.push("list");
+  if (assignees.size) steps.push("list_access");
   for (const step of steps)
     if (!m.steps.some((s) => s.step === step))
       m.steps.push({ step, status: "pending", error: null });
@@ -267,6 +272,15 @@ async function publishOnce(ctx: Ctx, row: Meeting): Promise<void> {
       const created = new Set(
         row.items.filter((i) => i.status === "created").map((i) => i.action_key),
       );
+      // D34: write for the assignees only; their DMs wait for it (the DM asks them to edit).
+      const assignees = [...new Set(draft.actions.flatMap((a) => (a.ownerId ? [a.ownerId] : [])))];
+      const access =
+        assignees.length === 0 ||
+        (await runStep(ctx, row, "list_access", async () => {
+          await setStatus(ctx, row, "Publishing: granting List access");
+          maybeFail(ctx, "list_access");
+          await setListAccess(listId, assignees, ctx);
+        }));
       const mine = (u: string) => draft.actions.filter((a) => a.ownerId === u);
       await deliver(
         ctx,
@@ -277,8 +291,8 @@ async function publishOnce(ctx: Ctx, row: Meeting): Promise<void> {
           mine(u)
             .map((a) => `• ${esc(a.title)} (due ${a.due ?? "—"})`)
             .join("\n"),
-        // Hold an assignee's DM until all their items exist (§7.6).
-        (u) => mine(u).every((a) => created.has(a.key)),
+        // Hold an assignee's DM until List access is granted and all their items exist (§7.6).
+        (u) => access && mine(u).every((a) => created.has(a.key)),
       );
     }
   }
